@@ -204,6 +204,9 @@ fn inject_local_build_env() {
     "DIEHAO_PRO_PUBLIC_KEY_B64",
     "DIEHAO_EDITION",
     "MAAM_RELAY_URL",
+    "MAAM_UPDATE_REPO",
+    "VITE_MAAM_UPDATE_REPO",
+    "MAAM_ENABLE_HOT_UPDATE",
   ];
   for key in KEYS {
     println!("cargo:rerun-if-env-changed={key}");

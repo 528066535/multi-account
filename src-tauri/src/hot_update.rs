@@ -21,6 +21,10 @@ const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") 
   Some(v) => v,
   None => "",
 };
+const RAW_ENABLE_HOT_UPDATE: &str = match option_env!("MAAM_ENABLE_HOT_UPDATE") {
+  Some(v) => v,
+  None => "",
+};
 const MAX_PENDING_BOOTS: u32 = 2;
 const MAX_BLOB_BYTES: usize = 16 * 1024 * 1024;
 
@@ -110,6 +114,14 @@ fn parse_verifying_key() -> Option<VerifyingKey> {
     .ok()?;
   let arr: [u8; 32] = bytes.try_into().ok()?;
   VerifyingKey::from_bytes(&arr).ok()
+}
+
+fn hot_update_enabled() -> bool {
+  matches!(
+    RAW_ENABLE_HOT_UPDATE.trim().to_ascii_lowercase().as_str(),
+    "1" | "true" | "yes" | "on"
+  ) && server_base_url().is_some()
+    && parse_verifying_key().is_some()
 }
 
 fn verify_bundle_signature(version: i64, raw_payload: &str, signature_b64: &str) -> bool {
@@ -271,6 +283,9 @@ pub fn mark_hot_bundle_boot_ok(app_data_dir: &Path) {
 }
 
 pub fn active_hot_bundle_version(app: &AppHandle) -> Option<String> {
+  if !hot_update_enabled() {
+    return None;
+  }
   let dir = app.path().app_data_dir().ok()?;
   let st = load_hot_state(&dir);
   if st.active_version.is_empty() || !hot_active_dir(&dir).join("manifest.json").is_file() {
@@ -336,6 +351,13 @@ pub fn serve_hotdist_request(
   if clean == "__rollback__" {
     clear_active_hot_bundle(app_data_dir);
     return empty_response(204);
+  }
+  if !hot_update_enabled() {
+    if clean == "__boot__.json" {
+      clear_active_hot_bundle(app_data_dir);
+      return empty_response(204);
+    }
+    return empty_response(404);
   }
   if clean == "__boot__.json" {
     let manifest_path = hot_active_dir(app_data_dir).join("manifest.json");
@@ -483,6 +505,9 @@ fn has_valid_local_blob(blobs_dir: &Path, sha: &str, expected_size: u64) -> bool
 }
 
 pub async fn check_frontend_hot_update(app: &AppHandle) -> Option<FrontendHotUpdateCheck> {
+  if !hot_update_enabled() {
+    return None;
+  }
   let server_base = server_base_url()?;
   if parse_verifying_key().is_none() {
     return None;
@@ -556,6 +581,9 @@ impl Drop for HotUpdateLockGuard {
 pub async fn apply_frontend_hot_update(
   app: &AppHandle,
 ) -> Result<crate::updater::InstallUpdateOutcome, String> {
+  if !hot_update_enabled() {
+    return Err("当前为自编译定制版，已禁用前端增量热更新".to_string());
+  }
   if APPLY_IN_PROGRESS
     .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
     .is_err()

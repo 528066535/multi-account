@@ -6,16 +6,82 @@ use tauri::AppHandle;
 use tauri::Emitter;
 use url::Url;
 
-const LATEST_MANIFEST_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases/latest/download/latest.json";
-const LATEST_COMMUNITY_MANIFEST_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases/latest/download/latest-community.json";
-const GITHUB_LATEST_API_URL: &str =
-  "https://api.github.com/repos/ldjx7/multi-agent-account-manager/releases/latest";
-const GITHUB_RELEASES_LIST_API_URL: &str =
-  "https://api.github.com/repos/ldjx7/multi-agent-account-manager/releases?per_page=20";
-const RELEASES_PAGE_URL: &str =
-  "https://github.com/ldjx7/multi-agent-account-manager/releases";
+const RAW_UPDATE_REPO: &str = match option_env!("MAAM_UPDATE_REPO") {
+  Some(v) => v,
+  None => match option_env!("VITE_MAAM_UPDATE_REPO") {
+    Some(v) => v,
+    None => "",
+  },
+};
+
+fn parse_update_repo_slug(raw: &str) -> Option<&str> {
+  let trimmed = raw
+    .trim()
+    .trim_start_matches("https://github.com/")
+    .trim_start_matches("http://github.com/")
+    .trim_end_matches(".git")
+    .trim_matches('/');
+  if trimmed.is_empty()
+    || trimmed.eq_ignore_ascii_case("disabled")
+    || trimmed.eq_ignore_ascii_case("off")
+    || trimmed.eq_ignore_ascii_case("none")
+  {
+    return None;
+  }
+  let (owner, repo) = trimmed.split_once('/')?;
+  let valid_part = |s: &str| {
+    !s.is_empty()
+      && s != "."
+      && s != ".."
+      && !s.contains('/')
+      && s
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+  };
+  if valid_part(owner) && valid_part(repo) {
+    Some(trimmed)
+  } else {
+    None
+  }
+}
+
+fn custom_update_repo() -> Option<&'static str> {
+  parse_update_repo_slug(RAW_UPDATE_REPO)
+}
+
+fn latest_manifest_url(repo: &str) -> String {
+  format!("https://github.com/{repo}/releases/latest/download/latest.json")
+}
+
+fn latest_community_manifest_url(repo: &str) -> String {
+  format!("https://github.com/{repo}/releases/latest/download/latest-community.json")
+}
+
+fn github_latest_api_url(repo: &str) -> String {
+  format!("https://api.github.com/repos/{repo}/releases/latest")
+}
+
+fn github_releases_list_api_url(repo: &str) -> String {
+  format!("https://api.github.com/repos/{repo}/releases?per_page=20")
+}
+
+fn releases_page_url(repo: &str) -> String {
+  format!("https://github.com/{repo}/releases")
+}
+
+fn is_download_url_allowed_for_repo(url: &Url, repo: &str) -> bool {
+  let Some(host) = url.host_str() else {
+    return false;
+  };
+  if is_allowed_server_host(host) || is_allowed_http_loopback(url) {
+    return true;
+  }
+  if host.eq_ignore_ascii_case("github.com") {
+    let prefix = format!("/{}/", repo.to_ascii_lowercase());
+    return url.path().to_ascii_lowercase().starts_with(&prefix);
+  }
+  false
+}
 const RAW_SERVER_URL: &str = match option_env!("DIEHAO_SERVER_URL") {
   Some(v) => v,
   None => "",
@@ -570,6 +636,7 @@ fn manifest_to_update_result(
   _app: &AppHandle,
   current_version: &str,
   platform_key: &str,
+  default_releases_page_url: &str,
   manifest: LatestManifest,
 ) -> Option<UpdateCheckResult> {
   let edition = current_edition();
@@ -601,7 +668,7 @@ fn manifest_to_update_result(
     size: asset.and_then(|a| a.size),
     release_page_url: manifest
       .release_page_url
-      .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+      .unwrap_or_else(|| default_releases_page_url.to_string()),
     min_supported_version: manifest
       .min_supported_version
       .map(|s| s.trim().to_string())
@@ -627,17 +694,49 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
   let edition = current_edition();
   let want_community = edition == "community";
   let current_version = app.package_info().version.to_string();
+  let Some(repo) = custom_update_repo() else {
+    return Ok(UpdateCheckResult {
+      edition: edition.to_string(),
+      current_version: current_version.clone(),
+      latest_version: current_version,
+      has_update: false,
+      release_notes: "当前为自编译定制版，已禁用上游自动更新检查，防止覆盖本地修改。如需对接自己的 GitHub Releases，可在 .env.local 中配置 MAAM_UPDATE_REPO=你的用户名/仓库名。".to_string(),
+      pub_date: None,
+      download_url: None,
+      sha256: None,
+      filename: None,
+      size: None,
+      release_page_url: String::new(),
+      min_supported_version: None,
+      min_version_enforce_at_ms: None,
+      min_version_notice: None,
+      force_update_required: false,
+      grace_update_required: false,
+      hot_update_available: false,
+      hot_update_version: None,
+      hot_update_notes: None,
+      hot_update_changed_files: 0,
+      hot_update_total_files: 0,
+      hot_update_changed_bytes: 0,
+      active_hot_version: None,
+    });
+  };
+  let default_releases_page = releases_page_url(repo);
+  let community_manifest_url = latest_community_manifest_url(repo);
+  let official_manifest_url = latest_manifest_url(repo);
+  let releases_list_api_url = github_releases_list_api_url(repo);
+  let latest_api_url = github_latest_api_url(repo);
   let platform_key = crate::platform::current_platform_name();
   let user_agent = format!("multi-agent-account-manager/{current_version}");
 
   if want_community {
     if let Ok((200..=299, body)) =
-      fetch_text_with_status(app, LATEST_COMMUNITY_MANIFEST_URL, &user_agent, Some("application/json")).await
+      fetch_text_with_status(app, &community_manifest_url, &user_agent, Some("application/json")).await
     {
       if let Ok(manifest) = serde_json::from_value::<LatestManifest>(
         serde_json::from_str::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null),
       ) {
-        if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, manifest) {
+        if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, &default_releases_page, manifest) {
           return Ok(enrich_update_result(app, &user_agent, res).await);
         }
       }
@@ -645,7 +744,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
 
     let (status, body) = fetch_text_with_status(
       app,
-      GITHUB_RELEASES_LIST_API_URL,
+      &releases_list_api_url,
       &user_agent,
       Some("application/vnd.github+json"),
     )
@@ -663,7 +762,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
         sha256: None,
         filename: None,
         size: None,
-        release_page_url: RELEASES_PAGE_URL.to_string(),
+        release_page_url: default_releases_page,
         min_supported_version: None,
         min_version_enforce_at_ms: None,
         min_version_notice: None,
@@ -702,7 +801,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
         sha256: None,
         filename: None,
         size: None,
-        release_page_url: RELEASES_PAGE_URL.to_string(),
+        release_page_url: default_releases_page,
         min_supported_version: None,
         min_version_enforce_at_ms: None,
         min_version_notice: None,
@@ -739,7 +838,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       size: asset.map(|a| a.size),
       release_page_url: release
         .html_url
-        .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+        .unwrap_or(default_releases_page),
       min_supported_version: None,
       min_version_enforce_at_ms: None,
       min_version_notice: None,
@@ -763,7 +862,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       if let Ok(val) = serde_json::from_str::<serde_json::Value>(&body) {
         let manifest_val = val.get("manifest").cloned().unwrap_or(val);
         if let Ok(manifest) = serde_json::from_value::<LatestManifest>(manifest_val) {
-          if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, manifest)
+          if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, &default_releases_page, manifest)
           {
             return Ok(enrich_update_result(app, &user_agent, res).await);
           }
@@ -773,12 +872,12 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
   }
 
   if let Ok((200..=299, body)) =
-    fetch_text_with_status(app, LATEST_MANIFEST_URL, &user_agent, Some("application/json")).await
+    fetch_text_with_status(app, &official_manifest_url, &user_agent, Some("application/json")).await
   {
     if let Ok(manifest) = serde_json::from_value::<LatestManifest>(
       serde_json::from_str::<serde_json::Value>(&body).unwrap_or(serde_json::Value::Null),
     ) {
-      if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, manifest) {
+      if let Some(res) = manifest_to_update_result(app, &current_version, platform_key, &default_releases_page, manifest) {
         return Ok(enrich_update_result(app, &user_agent, res).await);
       }
     }
@@ -786,7 +885,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
 
   let (status, body) = fetch_text_with_status(
     app,
-    GITHUB_LATEST_API_URL,
+    &latest_api_url,
     &user_agent,
     Some("application/vnd.github+json"),
   )
@@ -804,7 +903,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
       sha256: None,
       filename: None,
       size: None,
-      release_page_url: RELEASES_PAGE_URL.to_string(),
+      release_page_url: default_releases_page,
       min_supported_version: None,
       min_version_enforce_at_ms: None,
       min_version_notice: None,
@@ -848,7 +947,7 @@ pub async fn check_for_updates(app: &AppHandle) -> Result<UpdateCheckResult, Str
     size: asset.map(|a| a.size),
     release_page_url: release
       .html_url
-      .unwrap_or_else(|| RELEASES_PAGE_URL.to_string()),
+      .unwrap_or(default_releases_page),
     min_supported_version: None,
     min_version_enforce_at_ms: None,
     min_version_notice: None,
@@ -1388,7 +1487,13 @@ pub async fn download_and_install_update(
   app: &AppHandle,
   req: InstallUpdateRequest,
 ) -> Result<InstallUpdateOutcome, String> {
+  let Some(repo) = custom_update_repo() else {
+    return Err("当前为自编译定制版，已禁用在线覆盖更新，防止覆盖本地修改".to_string());
+  };
   let validated_url = validate_download_url(&req.download_url)?;
+  if !is_download_url_allowed_for_repo(&validated_url, repo) {
+    return Err(format!("已拦截非当前配置更新仓库（{repo}）的安装包下载请求"));
+  }
   if !is_asset_allowed_for_edition(current_edition(), validated_url.as_str(), req.filename.as_deref()) {
     return Err(if is_community_edition() {
       "更新包版本不匹配：当前为社区版，已阻止安装非社区版安装包".to_string()
@@ -2237,5 +2342,33 @@ mod tests {
     assert_eq!(clean_version("V0.9.16-COMMUNITY"), "0.9.16");
     assert!(is_newer_version("0.9.15", "v0.9.16-community"));
     assert!(!is_newer_version("0.9.16", "v0.9.16-community"));
+  }
+
+  #[test]
+  fn custom_update_repo_parsing_and_url_guard() {
+    assert_eq!(parse_update_repo_slug(""), None);
+    assert_eq!(parse_update_repo_slug("disabled"), None);
+    assert_eq!(parse_update_repo_slug("off"), None);
+    assert_eq!(
+      parse_update_repo_slug("https://github.com/myuser/multi-account.git"),
+      Some("myuser/multi-account")
+    );
+    assert_eq!(
+      parse_update_repo_slug("myuser/multi-account"),
+      Some("myuser/multi-account")
+    );
+    assert_eq!(parse_update_repo_slug("invalid"), None);
+    assert_eq!(parse_update_repo_slug("a/b/c"), None);
+
+    let own_url = Url::parse(
+      "https://github.com/myuser/multi-account/releases/download/v0.9.17-community/community-macos.dmg",
+    )
+    .unwrap();
+    let upstream_url = Url::parse(
+      "https://github.com/ldjx7/multi-agent-account-manager/releases/download/v0.9.17-community/community-macos.dmg",
+    )
+    .unwrap();
+    assert!(is_download_url_allowed_for_repo(&own_url, "myuser/multi-account"));
+    assert!(!is_download_url_allowed_for_repo(&upstream_url, "myuser/multi-account"));
   }
 }
