@@ -3888,13 +3888,50 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
   updater::open_external_url(&app, &url).await
 }
 
+fn promo_features_enabled() -> bool {
+  matches!(
+    option_env!("MAAM_ENABLE_PROMO").or(option_env!("VITE_MAAM_ENABLE_PROMO")),
+    Some("1" | "true" | "TRUE")
+  )
+}
+
 #[tauri::command]
 async fn get_community_qr(force: Option<bool>) -> Result<updater::CommunityQrInfo, String> {
+  if !promo_features_enabled() {
+    return Ok(updater::CommunityQrInfo {
+      title: String::new(),
+      subtitle: String::new(),
+      qr_data_url: None,
+      wechat_qr_data_url: None,
+      qr2_data_url: None,
+      wechat_qr2_data_url: None,
+      wechat_id: String::new(),
+      qq_group2: String::new(),
+      telegram_url: String::new(),
+      group_tip: String::new(),
+      github_url: String::new(),
+      updated_at: None,
+      source: "disabled".to_string(),
+    });
+  }
   updater::fetch_community_qr(force.unwrap_or(false)).await
 }
 
 #[tauri::command]
 async fn get_special_thanks(force: Option<bool>) -> Result<updater::SpecialThanksInfo, String> {
+  if !promo_features_enabled() {
+    return Ok(updater::SpecialThanksInfo {
+      title: String::new(),
+      subtitle: String::new(),
+      footer_tip: String::new(),
+      updated_at: None,
+      qq: Vec::new(),
+      wechat: Vec::new(),
+      alipay: Vec::new(),
+      binance: Vec::new(),
+      source: "disabled".to_string(),
+    });
+  }
   updater::fetch_special_thanks(force.unwrap_or(false)).await
 }
 
@@ -3903,6 +3940,9 @@ async fn get_sponsors(
   manager: State<'_, Arc<SessionManager>>,
   force: Option<bool>,
 ) -> Result<welfare::SponsorsPayload, String> {
+  if !promo_features_enabled() {
+    return Ok(welfare::SponsorsPayload::disabled());
+  }
   Ok(manager.get_sponsors(force.unwrap_or(false)).await)
 }
 
@@ -3911,6 +3951,9 @@ async fn get_announcements(
   manager: State<'_, Arc<SessionManager>>,
   force: Option<bool>,
 ) -> Result<welfare::AnnouncementsPayload, String> {
+  if !promo_features_enabled() {
+    return Ok(welfare::AnnouncementsPayload::empty());
+  }
   Ok(manager.get_announcements(force.unwrap_or(false)).await)
 }
 
@@ -3919,6 +3962,9 @@ async fn get_current_lottery(
   manager: State<'_, Arc<SessionManager>>,
   force: Option<bool>,
 ) -> Result<welfare::LotteryCurrentPayload, String> {
+  if !promo_features_enabled() {
+    return Ok(welfare::LotteryCurrentPayload::empty());
+  }
   Ok(manager.get_current_lottery(force.unwrap_or(false)).await)
 }
 
@@ -3926,6 +3972,9 @@ async fn get_current_lottery(
 async fn get_my_wins(
   manager: State<'_, Arc<SessionManager>>,
 ) -> Result<welfare::MyWinsPayload, String> {
+  if !promo_features_enabled() {
+    return Ok(welfare::MyWinsPayload::empty());
+  }
   Ok(manager.get_my_wins().await)
 }
 

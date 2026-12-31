@@ -207,6 +207,8 @@ fn inject_local_build_env() {
     "MAAM_UPDATE_REPO",
     "VITE_MAAM_UPDATE_REPO",
     "MAAM_ENABLE_HOT_UPDATE",
+    "MAAM_ENABLE_PROMO",
+    "VITE_MAAM_ENABLE_PROMO",
   ];
   for key in KEYS {
     println!("cargo:rerun-if-env-changed={key}");

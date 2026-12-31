@@ -28,7 +28,13 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 
+const PROMO_UI_ENABLED =
+  ((import.meta.env.VITE_MAAM_ENABLE_PROMO as string | undefined) || "").trim() === "1";
+const GITHUB_UI_ENABLED = false;
+const ACCOUNT_UI_ENABLED = false;
+
 function trackFeature(feature: string): void {
+  if (!PROMO_UI_ENABLED) return;
   const clean = feature.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "_").slice(0, 64);
   if (!clean) return;
   void invoke("record_telemetry_feature", { feature: clean }).catch(() => {});
@@ -5074,6 +5080,7 @@ function renderGroupAvatarGrid(
 }
 
 async function openSpecialThanksModal(force = false): Promise<void> {
+  if (!PROMO_UI_ENABLED) return;
   await setModal({ kind: "thanks", loading: true, data: null });
   try {
     const data = await invoke<SpecialThanksInfo>("get_special_thanks", { force });
@@ -5255,6 +5262,7 @@ function getGlobalUnreadBadgeCount(): number {
 }
 
 function renderAnnouncementsTopbarBtn(mobile: boolean): string {
+  if (!PROMO_UI_ENABLED) return "";
   const count = getGlobalUnreadBadgeCount();
   const hasDot = count > 0;
   const id = mobile ? "mobile-announcements-btn" : "topbar-announcements-btn";
@@ -5263,6 +5271,7 @@ function renderAnnouncementsTopbarBtn(mobile: boolean): string {
 }
 
 function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
+  if (!PROMO_UI_ENABLED) return "";
   const seenAnn = getSeenAnnouncementsSet();
   const bannerAnn = (welfareState.announcements?.items ?? []).find(
     (it) => it.displayMode !== "modal" && !seenAnn.has(announcementToken(it))
@@ -5308,6 +5317,7 @@ function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
 }
 
 function maybeTriggerGlobalAlert(): void {
+  if (!PROMO_UI_ENABLED) return;
   if (modal.kind !== "none") return;
   const seenWins = getSeenWinsSet();
   const pendingWin = getMyWinsList().find((w) => w.status === "issued" && w.id && !seenWins.has(w.id));
@@ -5327,6 +5337,7 @@ function maybeTriggerGlobalAlert(): void {
 }
 
 async function openAnnouncementsModal(): Promise<void> {
+  if (!PROMO_UI_ENABLED) return;
   markAllAnnouncementsSeen();
   await setModal({ kind: "announcements", loading: false });
 }
@@ -5360,6 +5371,7 @@ function isSponsorInSlot(item: SponsorItem, slot: "welfare" | "proxy_pool" | "ac
 }
 
 function getActiveWelfareSponsors(): SponsorItem[] {
+  if (!PROMO_UI_ENABLED) return [];
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "welfare"));
@@ -5417,30 +5429,35 @@ function applySponsorItemOrder(items: SponsorItem[], itemOrder?: string[]): Spon
 }
 
 function getActiveProxyPoolSponsors(): SponsorItem[] {
+  if (!PROMO_UI_ENABLED) return [];
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "proxy_pool"));
 }
 
 function getActiveAccountProxySponsors(): SponsorItem[] {
+  if (!PROMO_UI_ENABLED) return [];
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "account_proxy"));
 }
 
 function getActiveBannerSponsors(): SponsorItem[] {
+  if (!PROMO_UI_ENABLED) return [];
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "banner"));
 }
 
 function getActiveSidebarSponsors(): SponsorItem[] {
+  if (!PROMO_UI_ENABLED) return [];
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "sidebar_card"));
 }
 
 function isSponsorBannerDismissible(): boolean {
+  if (!PROMO_UI_ENABLED) return false;
   return Boolean(welfareState.sponsors?.bannerDismissible);
 }
 
@@ -5697,6 +5714,7 @@ function resolveSponsorBannerUrl(sp: SponsorItem, mode: "desktop" | "mobile"): s
 }
 
 function renderSponsorBannerStrip(mode: "desktop" | "mobile"): string {
+  if (!PROMO_UI_ENABLED) return "";
   const items = getVisibleBannerSponsorsForMode(mode);
   if (items.length === 0) return "";
   if (sponsorBannerIndex >= items.length) sponsorBannerIndex = 0;
@@ -5881,6 +5899,7 @@ function renderSidebarSponsorCardHtml(
 }
 
 function renderDesktopSidebarSponsorZone(): string {
+  if (!PROMO_UI_ENABLED) return "";
   const items = getVisibleSidebarSponsors();
   if (items.length === 0) return "";
   if (sponsorSidebarIndex >= items.length) sponsorSidebarIndex = 0;
@@ -6273,6 +6292,7 @@ function patchSponsorBannerStripInPlace(): void {
 }
 
 function renderMobileMineSponsorZone(): string {
+  if (!PROMO_UI_ENABLED) return "";
   const items = getVisibleSidebarSponsors();
   if (items.length === 0) return "";
   const ids = items.map((it) => it.id).join(",");
@@ -6382,6 +6402,7 @@ function markLotterySeen(): void {
 }
 
 function getSponsorsEntryDisplay(): { text: string; badge: string } | null {
+  if (!PROMO_UI_ENABLED) return null;
   const spItems = getActiveWelfareSponsors();
   if (spItems.length === 0) return null;
   const sp = welfareState.sponsors;
@@ -6398,6 +6419,7 @@ function getSponsorsEntryDisplay(): { text: string; badge: string } | null {
 }
 
 function getWelfareEntryDisplay(): { text: string; badge: string; badgeKind: "live" | "win" | "accent" | "" } | null {
+  if (!PROMO_UI_ENABLED) return null;
   const hasRound = hasActiveLotteryRound();
   const unclaimed = getUnclaimedWinsCount();
   if (!hasRound && unclaimed <= 0) return null;
@@ -6442,6 +6464,7 @@ let welfareRefreshSeq = 0;
 let welfareRefreshInFlight: Promise<void> | null = null;
 
 async function refreshWelfareData(force = false, silent = true): Promise<void> {
+  if (!PROMO_UI_ENABLED) return;
   if (welfareRefreshInFlight && !force) {
     return welfareRefreshInFlight;
   }
@@ -6552,6 +6575,7 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
 }
 
 async function openSponsorsModal(force = false): Promise<void> {
+  if (!PROMO_UI_ENABLED) return;
   const initialItems = shuffleSponsorsForDisplay(getActiveWelfareSponsors());
   trackSponsorImpressions(initialItems, "welfare");
   await setModal({
@@ -6721,6 +6745,7 @@ if (typeof window !== "undefined") {
 }
 
 async function openWelfareModal(preferredTab?: "lottery" | "wins", force = false): Promise<void> {
+  if (!PROMO_UI_ENABLED) return;
   const hasRound = hasActiveLotteryRound();
   const unclaimed = getUnclaimedWinsCount();
   const forceWinsAllowed = preferredTab === "wins";
@@ -6778,6 +6803,7 @@ function renderWelfareTopbarChip(): string {
 }
 
 function renderMobileWelfareEntry(): string {
+  if (!PROMO_UI_ENABLED) return "";
   const spEntry = getSponsorsEntryDisplay();
   const wfEntry = getWelfareEntryDisplay();
   const loggedIn = Boolean(snapshot?.cloudAccount?.loggedIn);
@@ -6959,6 +6985,7 @@ function getInlineProxySponsors(slot: InlineProxySponsorSlot): SponsorItem[] {
 }
 
 function renderInlineProxySponsorTabs(slot: InlineProxySponsorSlot): string {
+  if (!PROMO_UI_ENABLED) return "";
   const items = getInlineProxySponsors(slot);
   if (items.length === 0) return "";
   const st = inlineProxySponsorState[slot];
@@ -6982,6 +7009,7 @@ function renderInlineProxySponsorTabs(slot: InlineProxySponsorSlot): string {
 }
 
 function renderInlineProxySponsorStrip(slot: InlineProxySponsorSlot): string {
+  if (!PROMO_UI_ENABLED) return "";
   const items = getInlineProxySponsors(slot);
   if (items.length === 0) return "";
   const st = inlineProxySponsorState[slot];
@@ -7416,9 +7444,9 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
                </button>`
             : ""
         }
-        <button id="github-btn" class="wx-rail-util-btn" title="${tHtml("GitHub 开源仓库")}" type="button">
+        ${GITHUB_UI_ENABLED ? `<button id="github-btn" class="wx-rail-util-btn" title="${tHtml("GitHub 开源仓库")}" type="button">
           ${ICON_GITHUB}
-        </button>
+        </button>` : ""}
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("设置与外观")}" type="button">
           ${ICON_SETTINGS}
           ${state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
@@ -7573,7 +7601,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
           ${extTabsHtml}
           ${pluginsBridge ? `<button id="topbar-plugins-btn" class="lg-topbar-chip ${pluginsBridge.isPluginsModalOpen() ? "active" : ""}" title="${tHtml("AI 平台插件")}" type="button">🧩 ${tHtml("插件")}</button>` : ""}
-          <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
+          ${PROMO_UI_ENABLED ? `<button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>` : ""}
           ${renderSponsorsTopbarChip()}
           ${renderWelfareTopbarChip()}
           ${renderAnnouncementsTopbarBtn(false)}
@@ -7597,7 +7625,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
               : `<span class="computer-control-dot" aria-hidden="true"></span>`;
           return `<button id="topbar-computer-control-btn" class="glass-icon-pill computer-control-pill ${activeClass}" title="${escapeHtml(tip)}" type="button">${ICON_COMPUTER_CONTROL}${badgeHtml}</button>`;
         })()}
-        <button id="topbar-refresh-btn" class="glass-icon-pill ${topbarRefreshing ? "spinning" : ""}" title="${tHtml("立即刷新云端配置（赞助商 / 福利活动 / 账号状态）")}" type="button" ${topbarRefreshing ? "disabled" : ""}>${ICON_REFRESH}</button>
+        ${PROMO_UI_ENABLED ? `<button id="topbar-refresh-btn" class="glass-icon-pill ${topbarRefreshing ? "spinning" : ""}" title="${tHtml("立即刷新云端配置（赞助商 / 福利活动 / 账号状态）")}" type="button" ${topbarRefreshing ? "disabled" : ""}>${ICON_REFRESH}</button>` : ""}
         <button id="glass-cmd-palette-btn" class="glass-cmd-pill" title="${tHtml("打开快速命令与搜索")}" type="button">
           <span>${tHtml("命令")}</span>
           <span class="glass-cmd-kbd">${kbdText}</span>
@@ -7607,7 +7635,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="glass-seg-btn icon-pill ${themeMode === "dark" ? "active" : ""}" data-appearance-theme="dark" title="${tHtml("夜晚")}" type="button">${ICON_THEME_DARK}</button>
           <button class="glass-seg-btn icon-pill ${themeMode === "system" ? "active" : ""}" data-appearance-theme="system" title="${tHtml("跟随系统")}" type="button">${ICON_THEME_SYSTEM}</button>
         </div>
-        ${(() => {
+        ${ACCOUNT_UI_ENABLED ? (() => {
           const acct = state.cloudAccount;
           const loggedIn = Boolean(acct?.loggedIn);
           const acctName = acct?.username?.trim() || "";
@@ -7618,7 +7646,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
             return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录或注册叠号账号")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
           }
           return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${showProUi && isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
-        })()}
+        })() : ""}
         <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
         ${updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
         ${winControls}
@@ -8691,7 +8719,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
         <div class="wx-empty-actions">
           <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
-          <button class="wx-pill-btn" data-desktop-quick-add="cue" type="button">${tHtml("+ 添加账号")}</button>
+          <button class="wx-pill-btn" data-desktop-quick-add="muse" type="button">${tHtml("+ 添加账号")}</button>
         </div>
       </div>
     `;
@@ -9972,6 +10000,8 @@ function getBrainEligibleProtocolAccounts(
 ): AccountRecord[] {
   const pickedSet = new Set(selectedKeys);
   const eligible = state.accounts.filter((a) => {
+    const prov = state.providers.find((p) => p.id === a.providerId);
+    if (prov && !prov.enabled) return false;
     const key = makeBrainKeyForAccount(a.providerId, a.uuid);
     if (pickedSet.has(key)) return true;
     return a.authState !== "logged_out";
@@ -12124,7 +12154,7 @@ function renderUpdateModal(): string {
         ${bodyHtml}
         <div class="modal-footer">
           ${res?.forceUpdateRequired ? "" : `<button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>`}
-          <button id="update-github-btn" class="btn" type="button">GitHub</button>
+          ${GITHUB_UI_ENABLED ? `<button id="update-github-btn" class="btn" type="button">GitHub</button>` : ""}
           ${pageBtn}
           ${primaryBtn}
         </div>
@@ -14605,10 +14635,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
                   .join("")}
                 <div class="settings-nav-footer">
-                  <button id="settings-github-btn" class="settings-nav-link" type="button" title="${tHtml("GitHub 开源仓库")}">
+                  ${GITHUB_UI_ENABLED ? `<button id="settings-github-btn" class="settings-nav-link" type="button" title="${tHtml("GitHub 开源仓库")}">
                     <span class="settings-nav-link-icon">${ICON_GITHUB}</span>
                     <span>GitHub</span>
-                  </button>
+                  </button>` : ""}
                   <button id="settings-update-btn" class="settings-nav-link" type="button">
                     <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
                     <span>${tHtml("检查更新")}</span>
@@ -15969,7 +15999,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const testTargetOptions = [
       `<option value="generic" ${testTargetProviderId === "generic" ? "selected" : ""}>${tHtml("通用(204)")}</option>`,
       ...state.providers
-        .filter((p) => p.id !== "external")
+        .filter((p) => p.enabled && p.id !== "external")
         .map(
           (p) =>
             `<option value="${escapeHtml(p.id)}" ${testTargetProviderId === p.id ? "selected" : ""}>${escapeHtml(localizeProviderShortName(p))}</option>`
@@ -17127,10 +17157,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       }
     }
     const quickCmds: Array<{ label: string; tag: string; action: string }> = [
-      { label: state.cloudAccount?.loggedIn ? t("管理叠号账号与设备") : t("登录 / 注册叠号账号"), tag: t("账号"), action: "open-account" },
+      ...(ACCOUNT_UI_ENABLED
+        ? [{ label: state.cloudAccount?.loggedIn ? t("管理叠号账号与设备") : t("登录 / 注册叠号账号"), tag: t("账号"), action: "open-account" }]
+        : []),
       { label: t("打开外观与毛玻璃设置"), tag: t("设置"), action: "open-appearance" },
       { label: t("切换浅色 / 深色主题"), tag: t("主题"), action: "cycle-theme" },
-      { label: t("打开 GitHub 开源仓库"), tag: "GitHub", action: "open-github" },
+      ...(GITHUB_UI_ENABLED ? [{ label: t("打开 GitHub 开源仓库"), tag: "GitHub", action: "open-github" }] : []),
     ];
     for (const qc of quickCmds) {
       if (!q || qc.label.toLowerCase().includes(q)) {
@@ -17332,7 +17364,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="account-refresh-btn" class="mini-btn" type="button" ${anyBusy ? "disabled" : ""}>${aModal.devicesBusy ? tHtml("刷新中") : tHtml("刷新")}</button>
           </div>
 
-          <div class="account-panel-section account-wins-bar">
+          ${PROMO_UI_ENABLED ? `<div class="account-panel-section account-wins-bar">
             <div class="account-section-head" style="margin-bottom:0">
               <span class="account-section-title">🏆 ${tHtml("我的奖品 / 领奖中心")}</span>
               <div style="display:flex;align-items:center;gap:8px">
@@ -17346,7 +17378,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <button id="account-open-my-wins-btn" class="mini-btn" type="button">${tHtml("查看奖品")}</button>
               </div>
             </div>
-          </div>
+          </div>` : ""}
 
           ${
             proPluginAvailable && showProUi
@@ -18680,7 +18712,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
     </div>
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
-        ${(() => {
+        ${ACCOUNT_UI_ENABLED ? (() => {
           const acct = state.cloudAccount;
           const loggedIn = Boolean(acct?.loggedIn);
           const acctName = acct?.username?.trim() || "";
@@ -18722,7 +18754,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-arrow">›</span>
             </button>
           `;
-        })()}
+        })() : ""}
 
         ${renderMobileMineSponsorZone()}
 
@@ -18868,14 +18900,14 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="github-btn" class="me-cell" type="button">
+          ${GITHUB_UI_ENABLED ? `<button id="github-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_GITHUB}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">GitHub</span>
               <span class="me-cell-sub">${escapeHtml(PROJECT_GITHUB_URL.replace(/^https?:\/\//i, ""))}</span>
             </span>
             <span class="me-cell-arrow">›</span>
-          </button>
+          </button>` : ""}
         </div>
       </div>
     </div>
