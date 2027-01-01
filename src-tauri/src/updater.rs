@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -488,7 +489,7 @@ async fn fetch_text_with_status(
       req = req.header("Accept", acc);
     }
     let resp = req
-      .send()
+      .send_local("检查更新")
       .await
       .map_err(|e| format!("检查更新网络请求失败: {e}"))?;
     if resp.url().scheme() != "https" {
@@ -1026,7 +1027,7 @@ async fn download_to_updates_cache(
   let client = build_http_client(user_agent, 600)?;
   let mut resp = client
     .get(url)
-    .send()
+    .send_local("检查更新")
     .await
     .map_err(|e| format!("下载更新包失败: {e}"))?;
 
@@ -1716,7 +1717,7 @@ async fn fetch_qr_image_data_url(
   if qr_url.scheme() != "https" {
     return None;
   }
-  let img_resp = client.get(qr_url).send().await.ok()?;
+  let img_resp = client.get(qr_url).send_local("检查更新").await.ok()?;
   if !img_resp.status().is_success() {
     return None;
   }
@@ -1749,7 +1750,7 @@ async fn load_remote_community_qr() -> Result<CommunityQrInfo, String> {
   let client = build_http_client(&format!("multi-agent-account-manager/{}", env!("CARGO_PKG_VERSION")), 5)?;
   let resp = client
     .get(parsed)
-    .send()
+    .send_local("检查更新")
     .await
     .map_err(|e| format!("拉取交流群配置失败: {e}"))?;
   if !resp.status().is_success() {
@@ -1913,7 +1914,7 @@ async fn fetch_avatar_image_data_url(
   if parsed.scheme() != "https" && !is_allowed_http_loopback(&parsed) {
     return None;
   }
-  let resp = client.get(parsed).send().await.ok()?;
+  let resp = client.get(parsed).send_local("检查更新").await.ok()?;
   if !resp.status().is_success() {
     return None;
   }
@@ -2099,7 +2100,7 @@ async fn load_remote_special_thanks() -> Result<SpecialThanksInfo, String> {
       continue;
     }
 
-    let resp = match client.get(parsed).send().await {
+    let resp = match client.get(parsed).send_local("检查更新").await {
       Ok(r) => r,
       Err(e) => {
         last_err = format!("拉取特别感谢名单失败: {e}");
@@ -2372,3 +2373,5 @@ mod tests {
     assert!(!is_download_url_allowed_for_repo(&upstream_url, "myuser/multi-account"));
   }
 }
+
+use crate::privacy::Audited as _;

@@ -1,9 +1,10 @@
+# Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 [package]
 name = "multi-agent-account-manager"
 version = "0.10.0"
 edition = "2021"
 rust-version = "1.85"
-homepage = "https://diehao.ldjx7.qzz.io"
+homepage = "https://github.com/528066535/multi-account"
 
 [lib]
 name = "multi_agent_account_manager_lib"
@@ -72,11 +73,12 @@ jni = { version = "0.21", optional = true }
 ndk-context = { version = "0.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
 objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSHTTPCookie", "NSString", "NSUUID", "block2"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSView", "NSResponder"] }
-objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit", "WKHTTPCookieStore", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSView", "NSResponder", "NSPasteboard"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit", "WKHTTPCookieStore", "WKNavigation", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native"], optional = true }

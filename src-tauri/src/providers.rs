@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use serde::{Deserialize, Serialize};
 use std::sync::{OnceLock, RwLock};
 use url::Url;

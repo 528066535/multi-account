@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::protocol_client::{
   build_protocol_http_client, classify_media_kind, evict_protocol_http_client,
   fetch_media_as_data_url, format_reqwest_error, DirectUploadAttachment, ProtocolOutcome,
@@ -17,6 +18,9 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
+
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_files;
 
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const DEFAULT_MUSE_NOISE_WS: &str = "wss://hatch.metaaivm.com/v1/noise";
@@ -316,7 +320,7 @@ pub async fn auth_check(
     .post(format!("{MUSE_ORIGIN}/api/auth/check"))
     .headers(muse_headers(cookie_header))
     .json(&serde_json::json!({}))
-    .send()
+    .send_local("Muse")
     .await
   {
     Ok(r) => r,
@@ -593,7 +597,7 @@ async fn discover_muse_sub_action_id(
   let html = client
     .get(format!("{MUSE_ORIGIN}/"))
     .headers(muse_headers(cookie_header))
-    .send()
+    .send_local("Muse")
     .await
     .ok()?
     .text()
@@ -620,7 +624,7 @@ async fn discover_muse_sub_action_id(
     if let Ok(resp) = client
       .get(format!("{MUSE_ORIGIN}{path}"))
       .headers(muse_headers(cookie_header))
-      .send()
+      .send_local("Muse")
       .await
     {
       if let Ok(js) = resp.text().await {
@@ -654,7 +658,7 @@ async fn post_muse_sub_action(
     .post(format!("{MUSE_ORIGIN}/"))
     .headers(h)
     .body("[{\"includeAgreement\":true}]")
-    .send()
+    .send_local("Muse")
     .await
     .ok()?;
   if !resp.status().is_success() {
@@ -736,7 +740,7 @@ async fn post_muse_json_with_retry(
       .headers(muse_headers(cookie_header))
       .timeout(Duration::from_secs(timeout_secs))
       .json(body)
-      .send()
+      .send_local("Muse")
       .await
     {
       Ok(resp) => {
@@ -13091,3 +13095,5 @@ mod tests {
     ));
   }
 }
+
+use crate::privacy::Audited as _;

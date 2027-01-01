@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
   use super::*;
   use crate::storage::save_store_atomic;
 
@@ -1011,12 +1012,12 @@
       provider_id: ProviderId::muse(),
       uuid: "00000000-0000-4000-8000-000000000602".to_string(),
     };
-    let h1 = AccountKey {
-      provider_id: ProviderId::hark(),
+    let d1 = AccountKey {
+      provider_id: ProviderId::dot(),
       uuid: "00000000-0000-4000-8000-000000000603".to_string(),
     };
-    let h2 = AccountKey {
-      provider_id: ProviderId::hark(),
+    let d2 = AccountKey {
+      provider_id: ProviderId::dot(),
       uuid: "00000000-0000-4000-8000-000000000604".to_string(),
     };
 
@@ -1026,19 +1027,19 @@
     let mut am2 = make_test_account(ProviderId::muse(), &m2.uuid, "Muse2");
     am2.auth_state = AuthState::Authenticated;
     am2.quota_percent = Some(90);
-    let mut ah1 = make_test_account(ProviderId::hark(), &h1.uuid, "Hark1");
-    ah1.auth_state = AuthState::Authenticated;
-    ah1.quota_percent = Some(20);
-    let mut ah2 = make_test_account(ProviderId::hark(), &h2.uuid, "Hark2");
-    ah2.auth_state = AuthState::Authenticated;
-    ah2.quota_percent = Some(80);
+    let mut ad1 = make_test_account(ProviderId::dot(), &d1.uuid, "Dot1");
+    ad1.auth_state = AuthState::Authenticated;
+    ad1.quota_percent = Some(20);
+    let mut ad2 = make_test_account(ProviderId::dot(), &d2.uuid, "Dot2");
+    ad2.auth_state = AuthState::Authenticated;
+    ad2.quota_percent = Some(80);
 
     let mut locked = mgr.inner.lock().await;
-    locked.store.accounts = vec![am1, am2, ah1, ah2];
+    locked.store.accounts = vec![am1, am2, ad1, ad2];
     locked.store.group_chats.push(GroupChatRecord {
       id: "g-mutex-1".to_string(),
       name: "互斥测试群".to_string(),
-      members: vec![m1.clone(), m2.clone(), h1.clone(), h2.clone()],
+      members: vec![m1.clone(), m2.clone(), d1.clone(), d2.clone()],
       created_at_ms: 1,
       messages: Vec::new(),
       shared_context: String::new(),
@@ -1058,40 +1059,40 @@
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
-    // 显式点名 @Muse1 + 同时传 auto_channels=["muse", "hark"]：
-    // Muse 渠道与 @Muse1 互斥被过滤；跨渠道的 Hark 自动按最高剩余额度选中 Hark2
+    // 显式点名 @Muse1 + 同时传 auto_channels=["muse", "dot"]：
+    // Muse 渠道与 @Muse1 互斥被过滤；跨渠道的 Dot 自动按最高剩余额度选中 Dot2
     let routed = SessionManager::resolve_group_dispatch_targets_locked(
       &mut locked,
       "g-mutex-1",
       "@Muse1 请看下",
       &eligible,
       Some(vec![m2.clone()]),
-      Some(vec!["muse".to_string(), "hark".to_string()]),
+      Some(vec!["muse".to_string(), "dot".to_string()]),
       10_000,
     )
     .unwrap();
     assert_eq!(routed.len(), 2);
     assert_eq!(routed[0].0, m1);
     assert_eq!(routed[0].2, None);
-    assert_eq!(routed[1].0, h2);
-    assert_eq!(routed[1].2, Some(ProviderId::hark()));
+    assert_eq!(routed[1].0, d2);
+    assert_eq!(routed[1].2, Some(ProviderId::dot()));
 
-    // 无正文 @，仅传 target_members=[Muse1] + auto_channels=["muse", "hark"]
+    // 无正文 @，仅传 target_members=[Muse1] + auto_channels=["muse", "dot"]
     let routed_chip = SessionManager::resolve_group_dispatch_targets_locked(
       &mut locked,
       "g-mutex-1",
       "对比这两种实现",
       &eligible,
       Some(vec![m1.clone()]),
-      Some(vec!["muse".to_string(), "hark".to_string()]),
+      Some(vec!["muse".to_string(), "dot".to_string()]),
       11_000,
     )
     .unwrap();
     assert_eq!(routed_chip.len(), 2);
     assert_eq!(routed_chip[0].0, m1);
     assert_eq!(routed_chip[0].2, None);
-    assert_eq!(routed_chip[1].0, h2);
-    assert_eq!(routed_chip[1].2, Some(ProviderId::hark()));
+    assert_eq!(routed_chip[1].0, d2);
+    assert_eq!(routed_chip[1].2, Some(ProviderId::dot()));
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1675,10 +1676,16 @@
 
     let mut locked = mgr.inner.lock().await;
     locked.store.accounts.push(cue_acc);
+    let roles = vec![k_arch.clone(), k_qa.clone()];
+    let enabled = resolve_provider(&ProviderId::cue()).unwrap().info.enabled;
+    if !enabled {
+      // The custom build hides Cue, but existing groups retain their role identities.
+      assert!(SessionManager::normalize_group_members(&locked, roles.clone(), None).is_err());
+    }
     let normalized = SessionManager::normalize_group_members(
       &locked,
-      vec![k_arch.clone(), k_qa.clone()],
-      None,
+      roles.clone(),
+      (!enabled).then_some(roles.as_slice()),
     )
     .expect("two cue roles from same account should normalize");
     assert_eq!(normalized.len(), 2);
@@ -1705,7 +1712,17 @@
       muse_session_mode: None,
     });
 
-    let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
+    let live = SessionManager::collect_group_eligible_members_locked(&locked, 0);
+    // Test commander routing independently of which services are enabled at runtime.
+    let eligible: Vec<_> = normalized.into_iter().map(|key| {
+      let alias = SessionManager::resolve_member_alias_locked(&locked, &key).unwrap();
+      (key, alias)
+    }).collect();
+    if enabled {
+      assert_eq!(live, eligible);
+    } else {
+      assert!(live.is_empty(), "disabled Cue members must not be dispatched live");
+    }
     assert_eq!(eligible.len(), 2);
     assert_eq!(eligible[0].1, "架构师·Cue号");
     assert_eq!(eligible[1].1, "测试官·Cue号");
@@ -3035,12 +3052,13 @@
 
     let rel = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("约 3 天后重置"), now).unwrap();
     assert!((rel as i64 - (now + 3 * 86_400_000) as i64).abs() < 2_000);
-    let iso = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("2026-12-31"), now);
-    assert!(iso.is_some());
-    let en = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("Dec 31"), now);
-    assert!(en.is_some());
-    let zh = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("12月31日"), now);
-    assert!(zh.is_some());
+    // A fixed reference makes calendar parsing independent of the day this test runs.
+    let reset_ms = 1_798_675_200_000u64; // 2026-12-31 00:00 UTC
+    for date in ["2026-12-31", "Dec 31", "12月31日"] {
+      assert_eq!(super::accounts_proxy::parse_muse_weekly_reset_ms(Some(date), reset_ms - 86_400_000),
+        Some(reset_ms), "unexpected reset for {date}");
+    }
+    assert_eq!(super::accounts_proxy::parse_muse_weekly_reset_ms(Some("2026-12-31"), reset_ms + 1), None);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
   }

@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -102,7 +103,6 @@ impl SessionManager {
         true,
       )
       .await?;
-    crate::observability::record_feature("account.create");
     Ok(snap_opt.unwrap_or(self.get_snapshot().await))
   }
 
@@ -578,22 +578,7 @@ impl SessionManager {
       if let Some((ip, loc)) = exit_info {
         result.exit_ip = Some(ip.clone());
         result.exit_location = loc;
-        let purity = tokio::time::timeout(
-          std::time::Duration::from_secs(7),
-          platform::probe_ip_purity_with_proxy(
-            &ip,
-            if proxy_str.trim().is_empty() {
-              None
-            } else {
-              Some(proxy_str.as_str())
-            },
-            skip_system_proxy,
-          ),
-        )
-        .await
-        .ok()
-        .flatten();
-        result.exit_purity = purity;
+        result.exit_purity = None;
       }
       if let Some((ip, loc)) = relay_info {
         result.relay_ip = Some(ip);
@@ -630,7 +615,7 @@ impl SessionManager {
     app: AppHandle,
     test_run_id: String,
     proxy_str: String,
-    skip_system_proxy: bool,
+    _skip_system_proxy: bool,
     has_relay: bool,
     relay_label: Option<String>,
     sys_relay_url: Option<String>,
@@ -687,7 +672,7 @@ impl SessionManager {
         Some((ip, loc)) => (Some(ip), loc),
         None => (None, None),
       };
-      let purity_loading = exit_ip.is_some();
+      let purity_loading = false;
       let _ = app.emit_to(
         "manager",
         "proxy-test-enrichment",
@@ -700,36 +685,6 @@ impl SessionManager {
           "purityLoading": purity_loading,
         }),
       );
-      if let Some(ip) = exit_ip.clone() {
-        let purity = tokio::time::timeout(
-          std::time::Duration::from_secs(7),
-          platform::probe_ip_purity_with_proxy(
-            &ip,
-            if proxy_str.trim().is_empty() {
-              None
-            } else {
-              Some(proxy_str.as_str())
-            },
-            skip_system_proxy,
-          ),
-        )
-        .await
-        .ok()
-        .flatten();
-        let _ = app.emit_to(
-          "manager",
-          "proxy-test-enrichment",
-          serde_json::json!({
-            "testRunId": test_run_id,
-            "exitIp": exit_ip,
-            "exitLocation": exit_location,
-            "relayIp": relay_ip,
-            "relayLocation": relay_location,
-            "exitPurity": purity,
-            "purityLoading": false,
-          }),
-        );
-      }
       if let Some(g) = temp_guard {
         #[cfg(mobile)]
         {
@@ -2144,7 +2099,6 @@ impl SessionManager {
     bypass_tun: bool,
     enable_ipv6: Option<bool>,
   ) -> Result<Vec<ProxyPoolNodeTestResult>, String> {
-    crate::observability::record_feature("proxy_pool.test");
     let has_nonempty_manual = raw_proxies
       .iter()
       .any(|l| !l.trim().is_empty() && !l.trim().starts_with('#'));
@@ -3632,7 +3586,6 @@ impl SessionManager {
         &cookie_hosts,
       )
       .await?;
-    crate::observability::record_feature("account.import_cookie");
     let key_names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).take(20).collect();
     crate::observability::log_account_audit(
       provider_id.as_str(),
@@ -4033,6 +3986,10 @@ impl SessionManager {
 
     let mut deleted_keys = HashSet::new();
     for key in &removed_keys {
+      #[cfg(target_os = "macos")]
+      if key.provider_id.is_muse() {
+        crate::protocol_muse::mac_files::forget_account(&self.app_data_dir().await, &key.uuid);
+      }
       if self.delete_profile_for_key_inner(app, key, true).await.is_ok() {
         deleted_keys.insert(key.clone());
       }
@@ -4128,6 +4085,10 @@ impl SessionManager {
         return Err(error);
       }
       drop(previous);
+      #[cfg(target_os = "macos")]
+      if key.provider_id.is_muse() {
+        crate::protocol_muse::mac_files::forget_account(&locked.app_data_dir, &key.uuid);
+      }
       self.mark_store_dirty();
       #[cfg(desktop)]
       locked

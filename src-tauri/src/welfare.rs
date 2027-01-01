@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -592,7 +593,7 @@ async fn inline_sponsor_image_if_remote(raw_url: &str, max_bytes: usize) -> Stri
   let Ok(resp) = client
     .get(clean)
     .timeout(Duration::from_secs(5))
-    .send()
+    .send_local("活动服务")
     .await
   else {
     return String::new();
@@ -943,7 +944,7 @@ pub async fn fetch_sponsors(
     }
   }
 
-  let resp = match req.send().await {
+  let resp = match req.send_local("活动服务").await {
     Ok(r) => r,
     Err(_) => return fallback_cached_sponsors(cache_lock, &cache_key, start_gen).await,
   };
@@ -1171,7 +1172,7 @@ pub async fn fetch_announcements(
     .timeout(Duration::from_secs(6))
     .header("Accept-Language", lang)
     .header("X-Client-Version", client_version)
-    .send()
+    .send_local("活动服务")
     .await
   {
     Ok(r) if r.status().is_success() => r,
@@ -1253,7 +1254,7 @@ pub async fn fetch_current_lottery(
     req = req.bearer_auth(tok);
   }
 
-  let resp = match req.send().await {
+  let resp = match req.send_local("活动服务").await {
     Ok(r) => r,
     Err(_) => return LotteryCurrentPayload::empty(),
   };
@@ -1428,7 +1429,7 @@ pub async fn fetch_my_wins(
     .timeout(Duration::from_secs(8))
     .header("Accept-Language", accept_language_header())
     .bearer_auth(tok)
-    .send()
+    .send_local("活动服务")
     .await
   {
     Ok(r) => r,
@@ -1484,7 +1485,7 @@ pub async fn claim_lottery_win(
     .timeout(Duration::from_secs(10))
     .header("Accept-Language", accept_language_header())
     .bearer_auth(token.trim())
-    .send()
+    .send_local("活动服务")
     .await
     .map_err(|e| format!("领取奖品失败: {e}"))?;
   let status = resp.status();
@@ -1536,7 +1537,7 @@ pub async fn join_lottery(
     .header("Accept-Language", accept_language_header())
     .bearer_auth(token.trim())
     .json(&json!({ "roundId": round_id }))
-    .send()
+    .send_local("活动服务")
     .await
     .map_err(|e| format!("报名请求失败: {e}"))?;
   let status = resp.status();
@@ -1584,7 +1585,7 @@ pub async fn fetch_server_turnstile_config(base_url: &str) -> Result<TurnstilePu
   let resp = client
     .get(&url)
     .timeout(Duration::from_secs(8))
-    .send()
+    .send_local("活动服务")
     .await
     .map_err(|e| format!("读取服务端验证配置失败: {e}"))?;
   if !resp.status().is_success() {
@@ -1669,7 +1670,7 @@ pub async fn send_account_email_code(
     .header("Accept-Language", accept_language_header())
     .bearer_auth(token.trim())
     .json(&payload)
-    .send()
+    .send_local("活动服务")
     .await
     .map_err(|e| format!("发送验证码失败: {e}"))?;
   let status = resp.status();
@@ -1710,7 +1711,7 @@ pub async fn bind_account_email(
     .timeout(Duration::from_secs(12))
     .bearer_auth(token.trim())
     .json(&json!({ "email": clean_email, "code": clean_code }))
-    .send()
+    .send_local("活动服务")
     .await
     .map_err(|e| format!("绑定邮箱失败: {e}"))?;
   let status = resp.status();
@@ -1841,3 +1842,5 @@ mod tests {
     }
   }
 }
+
+use crate::privacy::Audited as _;

@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use base64::Engine as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -1012,6 +1013,7 @@ pub async fn connect_proxied_tcp(
   target_port: u16,
 ) -> Result<TcpStream, String> {
   let clean_host = target_host.trim_matches(['[', ']']);
+  crate::privacy::host(clean_host, "协议连接");
   let connect_target = format_connect_target(clean_host, target_port);
   let effective_upstream = proxy_url
     .cloned()
@@ -1848,6 +1850,7 @@ async fn handle_client(
   let mut parts = request_line.split_whitespace();
   let method = parts.next().ok_or_else(|| "缺少 HTTP 方法".to_string())?;
   let target = parts.next().ok_or_else(|| "缺少请求目标".to_string())?;
+  crate::privacy::proxy_target(method, target);
   let version = parts.next().unwrap_or("HTTP/1.1");
   let extra_bytes = &buf[head_end..];
 
@@ -2024,6 +2027,7 @@ async fn handle_pool_client(mut client: TcpStream, state: Arc<RwLock<PoolRouteSt
   let mut parts = request_line.split_whitespace();
   let method = parts.next().ok_or_else(|| "缺少 HTTP 方法".to_string())?;
   let target = parts.next().ok_or_else(|| "缺少请求目标".to_string())?;
+  crate::privacy::proxy_target(method, target);
   let version = parts.next().unwrap_or("HTTP/1.1");
   let extra_bytes = &buf[head_end..];
 

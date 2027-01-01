@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -568,7 +569,7 @@ pub async fn sync_remote_adapters(app_data_dir: PathBuf) {
   if cur_ver > 0 {
     req = req.header(reqwest::header::IF_NONE_MATCH, format!("\"v{cur_ver}\""));
   }
-  let Ok(resp) = req.send().await else {
+  let Ok(resp) = req.send_local("站点适配").await else {
     return;
   };
   if !resp.status().is_success() {
@@ -1228,3 +1229,5 @@ mod tests {
     let _ = fs::remove_dir_all(&dir);
   }
 }
+
+use crate::privacy::Audited as _;

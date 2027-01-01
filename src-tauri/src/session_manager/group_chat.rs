@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 impl SessionManager {
@@ -1082,6 +1083,10 @@ impl SessionManager {
         locked.store.settings.computer_use = prev;
         return Err(err);
       }
+      #[cfg(target_os = "macos")]
+      if !locked.store.settings.computer_use.enabled {
+        crate::protocol_muse::mac_files::stop_all();
+      }
       Self::snapshot_from_locked(&locked)
     };
     self.emit_snapshot(app, &snap);
@@ -1825,7 +1830,6 @@ impl SessionManager {
     reply_to_id: Option<String>,
     template_id: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
-    crate::observability::record_feature("chat.group.send");
     self
       .send_group_message_inner(app, group_id, content, target_members, auto_channels, None, attachments, reply_to_id, template_id, None)
       .await
@@ -1878,7 +1882,6 @@ impl SessionManager {
         .to_string();
 
       let group_automation_allowed = crate::extensions::is_group_automation_available(app).await;
-      crate::observability::record_feature("chat.group.send");
       let (snap, user_msg_id, workflow_mode, dispatch_jobs) = {
         let mut locked = self.inner.lock().await;
         if !locked.conflicts.is_empty() {

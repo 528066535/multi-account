@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0). -->
 <resources>
-  <color name="ic_launcher_background">#1556E8</color>
+  <color name="ic_launcher_background">#008658</color>
 </resources>

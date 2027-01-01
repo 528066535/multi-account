@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::group_transport;
 use crate::group_transport::ResolvedMemberTransport;
 use crate::note_agent;
@@ -50,7 +51,7 @@ const AUTO_ROUTE_STICKY_MAX_USED_PCT: u8 = 85;
 const AUTO_ROUTE_COOLDOWN_MS: u64 = 120_000;
 const LEFT_PANE_WIDTH: f64 = 340.0;
 #[cfg_attr(not(desktop), allow(dead_code))]
-const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 130.0;
+const DESKTOP_WEBVIEW_TOP_OFFSET: f64 = 100.0;
 #[cfg(desktop)]
 const DESKTOP_RIGHT_DRAWER_WIDTH: f64 = 258.0;
 #[cfg(windows)]
@@ -1252,7 +1253,6 @@ impl SessionManager {
   pub fn new(app_data_dir: PathBuf) -> Self {
     crate::observability::init(app_data_dir.clone());
     let mut loaded = load_or_migrate_store(&app_data_dir.join("accounts.json"));
-    crate::observability::set_telemetry_enabled(loaded.store.settings.telemetry_enabled);
     crate::observability::log_event(
       "INFO",
       "app",
@@ -1263,7 +1263,6 @@ impl SessionManager {
         std::env::consts::ARCH
       ),
     );
-    crate::observability::record_feature("app.launch");
     let mut startup_store_dirty = false;
     let prev_device_id = loaded.store.settings.webdav.sync_device_id.clone();
     let _local_device_id = loaded.store.settings.webdav.ensure_device_id();
@@ -5003,42 +5002,6 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
   }
 
-  pub fn start_observability_loop(self: &Arc<Self>) {
-    let mgr = Arc::clone(self);
-    tauri::async_runtime::spawn(async move {
-      tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-      loop {
-        mgr.flush_telemetry_tick().await;
-        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
-      }
-    });
-  }
-
-  pub fn trigger_telemetry_flush(self: &Arc<Self>) {
-    if !crate::observability::is_telemetry_enabled() {
-      return;
-    }
-    let mgr = Arc::clone(self);
-    tauri::async_runtime::spawn(async move {
-      mgr.flush_telemetry_tick().await;
-    });
-  }
-
-  async fn flush_telemetry_tick(&self) {
-    if !crate::observability::is_telemetry_enabled() {
-      return;
-    }
-    let Some(official_url) = crate::self_hosted_sync::official_server_url() else {
-      return;
-    };
-    let locale = if self.ui_english.load(Ordering::Relaxed) {
-      "en"
-    } else {
-      "zh-CN"
-    };
-    let _ = crate::observability::flush_telemetry_once(&official_url, locale).await;
-  }
-
   async fn build_diagnostic_meta_and_auth(
     &self,
   ) -> (serde_json::Value, Option<String>, Option<String>, PathBuf) {
@@ -5139,7 +5102,6 @@ impl SessionManager {
         .map_err(|e| format!("写入本地诊断日志失败: {e}"))?;
       fallback_dest
     };
-    crate::observability::record_feature("diag.export");
     let path_str = written_path.to_string_lossy().to_string();
     Ok(crate::observability::DiagnosticSubmitResult {
       report_id: None,
@@ -5151,36 +5113,7 @@ impl SessionManager {
     })
   }
 
-  pub async fn submit_diagnostic_report(
-    &self,
-    _app: &AppHandle,
-    summary: Option<String>,
-  ) -> Result<crate::observability::DiagnosticSubmitResult, String> {
-    let (meta, official_url, official_token, _) = self.build_diagnostic_meta_and_auth().await;
-    let Some(base_url) = official_url else {
-      return Err("当前安装包未配置官方日志接收服务，请改用「导出本地日志」发给开发者".to_string());
-    };
-    let clean_summary = summary.as_deref().unwrap_or("").trim();
-    let (logs, log_lines) = crate::observability::read_sanitized_logs(256 * 1024);
-    let byte_size = logs.len();
-    let report_id = crate::observability::submit_diagnostic_report_to_server(
-      &base_url,
-      official_token.as_deref(),
-      clean_summary,
-      &meta,
-      &logs,
-    )
-    .await?;
-    crate::observability::record_feature("diag.submit");
-    Ok(crate::observability::DiagnosticSubmitResult {
-      report_id: Some(report_id.clone()),
-      uploaded: true,
-      saved_local_path: None,
-      log_lines,
-      byte_size,
-      message: format!("脱敏日志已上报，工单号：{report_id}"),
-    })
-  }
+
 }
 
 #[cfg(desktop)]

@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 const APP_COMMANDS: &[&str] = &[
   "get_manager_state",
   "mark_manager_ui_painted",
@@ -66,7 +67,6 @@ const APP_COMMANDS: &[&str] = &[
   "record_client_diagnostic_log",
   "build_diagnostic_preview",
   "export_diagnostic_bundle",
-  "submit_diagnostic_report",
   "read_clipboard_image",
   "convert_heic_to_jpeg",
   "get_desktop_queue_status",
@@ -145,7 +145,8 @@ const APP_COMMANDS: &[&str] = &[
   "send_account_email_code",
   "bind_account_email",
   "get_server_turnstile_config",
-  "record_telemetry_feature",
+  "local_network_history",
+  "copy_private_text",
   "window_control",
   "open_external_url",
   "export_sync_bundle",
@@ -195,66 +196,20 @@ const APP_COMMANDS: &[&str] = &[
   "delete_mcp_server",
   "test_mcp_server",
   "pick_local_attachment_files",
+  "muse_folder",
   "stop_group_relay",
 ];
 
+// This local build never inherits publisher endpoints, even from a build machine.
 fn inject_local_build_env() {
-  const KEYS: &[&str] = &[
-    "DIEHAO_SERVER_URL",
-    "DIEHAO_PRO_PUBLIC_KEY_B64",
-    "DIEHAO_EDITION",
-    "MAAM_RELAY_URL",
-    "MAAM_UPDATE_REPO",
-    "VITE_MAAM_UPDATE_REPO",
-    "MAAM_ENABLE_HOT_UPDATE",
-    "MAAM_ENABLE_PROMO",
-    "VITE_MAAM_ENABLE_PROMO",
-  ];
-  for key in KEYS {
-    println!("cargo:rerun-if-env-changed={key}");
+  for key in [
+    "DIEHAO_SERVER_URL", "DIEHAO_PRO_PUBLIC_KEY_B64", "MAAM_RELAY_URL",
+    "MAAM_UPDATE_REPO", "VITE_MAAM_UPDATE_REPO", "MAAM_ENABLE_HOT_UPDATE",
+    "MAAM_ENABLE_PROMO", "VITE_MAAM_ENABLE_PROMO",
+  ] {
+    println!("cargo:rustc-env={key}=");
   }
-  println!("cargo:rerun-if-changed=src/extensions_local/pro.env");
-  println!("cargo:rerun-if-changed=../.env.local");
-
-  let mut resolved = std::collections::HashMap::<String, String>::new();
-  for env_path in ["src/extensions_local/pro.env", "../.env.local"] {
-    let Ok(raw) = std::fs::read_to_string(env_path) else {
-      continue;
-    };
-    for line in raw.lines() {
-      let trimmed = line.trim();
-      if trimmed.is_empty() || trimmed.starts_with('#') {
-        continue;
-      }
-      let trimmed = trimmed.strip_prefix("export ").map(str::trim).unwrap_or(trimmed);
-      let Some((k, v)) = trimmed.split_once('=') else {
-        continue;
-      };
-      let k = k.trim();
-      if !KEYS.contains(&k) {
-        continue;
-      }
-      let mut val = v.trim();
-      if (val.starts_with('"') && val.ends_with('"')) || (val.starts_with('\'') && val.ends_with('\'')) {
-        if val.len() >= 2 {
-          val = &val[1..val.len() - 1];
-        }
-      }
-      let val = val.trim();
-      if !val.is_empty() {
-        resolved.insert(k.to_string(), val.to_string());
-      }
-    }
-  }
-
-  for key in KEYS {
-    let from_process = std::env::var(key).ok().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    if !from_process {
-      if let Some(val) = resolved.get(*key) {
-        println!("cargo:rustc-env={key}={val}");
-      }
-    }
-  }
+  println!("cargo:rustc-env=DIEHAO_EDITION=community");
 }
 
 fn main() {

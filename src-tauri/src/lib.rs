@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 mod agent_backend;
 #[cfg(desktop)]
 mod browser_bridge;
@@ -13,6 +14,7 @@ mod im_channel;
 mod mcp_bridge;
 mod note_agent;
 mod observability;
+mod privacy;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
@@ -1190,6 +1192,26 @@ async fn convert_heic_to_jpeg(
 }
 
 #[tauri::command]
+async fn muse_folder(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  action: String,
+  uuid: String,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可管理文件夹授权".into());
+  }
+  #[cfg(target_os = "macos")]
+  return protocol_muse::mac_files::command(app, mgr.inner().clone(), &action, &uuid).await;
+  #[cfg(not(target_os = "macos"))]
+  {
+    let _ = (app, mgr, action, uuid);
+    Err("本地只读文件夹目前仅支持 macOS".into())
+  }
+}
+
+#[tauri::command]
 async fn pick_local_attachment_files(
   app: AppHandle,
   webview: tauri::Webview,
@@ -1739,8 +1761,18 @@ async fn clear_account_data(
 }
 
 #[tauri::command]
-fn record_telemetry_feature(feature: String) {
-  observability::record_feature(&feature);
+fn local_network_history(webview: tauri::Webview, clear: bool) -> Result<Vec<privacy::Visit>, String> {
+  if webview.label() != "manager" { return Err("仅管理页可读取本机记录".into()); }
+  Ok(privacy::history(clear))
+}
+
+#[tauri::command]
+async fn copy_private_text(app: AppHandle, webview: tauri::Webview, text: String) -> Result<(), String> {
+  if webview.label() != "manager" { return Err("仅管理页可复制".into()); }
+  #[cfg(desktop)]
+  return platform::write_cookie_clipboard(&app, text).await;
+  #[cfg(mobile)]
+  { let _ = (app, text); Err("此操作只适用于桌面端".into()) }
 }
 
 #[tauri::command]
@@ -1770,19 +1802,6 @@ async fn export_diagnostic_bundle(
     return Err("仅账号管理页可导出诊断日志".to_string());
   }
   mgr.export_diagnostic_bundle(&app, summary).await
-}
-
-#[tauri::command]
-async fn submit_diagnostic_report(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  summary: Option<String>,
-) -> Result<observability::DiagnosticSubmitResult, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可上报诊断日志".to_string());
-  }
-  mgr.submit_diagnostic_report(&app, summary).await
 }
 
 #[tauri::command]
@@ -4375,11 +4394,7 @@ pub fn run() {
         }
         let initial_zoom = session_mgr.ui_zoom_factor();
         #[cfg(target_os = "macos")]
-        platform::position_macos_traffic_lights(
-          &main_window,
-          28.0 * initial_zoom,
-          39.0 * initial_zoom,
-        );
+        platform::position_macos_traffic_lights(&main_window, initial_zoom);
 
         #[cfg(windows)]
         let win_wv_base_dir = app
@@ -4588,7 +4603,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, z);
             }
             let seq = resize_seq.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
             let seq_ref = Arc::clone(&resize_seq);
@@ -4618,7 +4633,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Some(win) = app_for_resize.get_window("main") {
               let z = mgr_for_resize.ui_zoom_factor();
-              platform::position_macos_traffic_lights(&win, 28.0 * z, 39.0 * z);
+              platform::position_macos_traffic_lights(&win, z);
             }
             if *focused {
               let app_inner = app_for_resize.clone();
@@ -4637,7 +4652,6 @@ pub fn run() {
             if let Some(win) = app_for_resize.get_window("main") {
               save_desktop_window_state(&win, &win_state_path_evt);
             }
-            mgr_for_resize.trigger_telemetry_flush();
             if !QUIT_REQUESTED.load(Ordering::SeqCst) && mgr_for_resize.minimize_to_tray_enabled() {
               api.prevent_close();
               mgr_for_resize.set_main_window_focused(false);
@@ -4706,13 +4720,6 @@ pub fn run() {
           mgr_smoke.run_protocol_smoke_test(&app_smoke).await;
         });
       }
-      if site_adapters::has_server_configured() {
-        let adapters_dir = app.path().app_data_dir()?;
-        tauri::async_runtime::spawn(async move {
-          site_adapters::sync_remote_adapters(adapters_dir).await;
-        });
-      }
-      session_mgr.start_observability_loop();
       #[cfg(desktop)]
       {
         let app_for_route = app.handle().clone();
@@ -4870,6 +4877,7 @@ pub fn run() {
       delete_mcp_server,
       test_mcp_server,
       pick_local_attachment_files,
+      muse_folder,
       read_clipboard_image,
       convert_heic_to_jpeg,
       update_group_workflow,
@@ -4930,16 +4938,18 @@ pub fn run() {
       delete_im_channel,
       start_wechat_ilink_qr_login,
       poll_wechat_ilink_qr_login,
-      record_telemetry_feature,
+      local_network_history,
+      copy_private_text,
       record_client_diagnostic_log,
       build_diagnostic_preview,
       export_diagnostic_bundle,
-      submit_diagnostic_report,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
     .run(|app_handle, event| {
       if matches!(event, tauri::RunEvent::Exit) {
+        #[cfg(target_os = "macos")]
+        platform::clear_private_clipboard();
         #[cfg(desktop)]
         if let Some(mgr) = app_handle.try_state::<Arc<SessionManager>>() {
           mgr.shutdown_local_services();

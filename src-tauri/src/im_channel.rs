@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::session_manager::SessionManager;
 use crate::storage::{
   AccountKey, GroupWorkflowMode, ImChannelConfig, ImChannelKind, ImChannelReplyMode,
@@ -278,7 +279,7 @@ impl QqTokenCache {
         "appId": self.app_id.trim(),
         "clientSecret": self.client_secret.trim(),
       }))
-      .send()
+      .send_local("消息通道")
       .await
       .map_err(|e| format!("获取 QQ Bot Token 失败: {e}"))?;
     let status = resp.status();
@@ -352,7 +353,7 @@ impl OutboundSink {
           "context_token": context_token,
           "base_info": { "channel_version": "1.0.3" }
         }))
-        .send()
+        .send_local("消息通道")
         .await;
     }
   }
@@ -389,7 +390,7 @@ impl OutboundSink {
             .post(&url)
             .headers(build_wechat_headers(Some(bot_token)))
             .json(&payload)
-            .send()
+            .send_local("消息通道")
             .await
             .map_err(|e| format!("微信发送消息失败: {e}"))?;
           let status = resp.status();
@@ -446,7 +447,7 @@ impl OutboundSink {
             .post(&url)
             .header("Authorization", format!("QQBot {token}"))
             .json(&body_json)
-            .send()
+            .send_local("消息通道")
             .await
             .map_err(|e| format!("QQ 发送消息失败: {e}"))?;
           if resp.status().as_u16() == 401 {
@@ -455,7 +456,7 @@ impl OutboundSink {
               .post(&url)
               .header("Authorization", format!("QQBot {fresh}"))
               .json(&body_json)
-              .send()
+              .send_local("消息通道")
               .await
               .map_err(|e| format!("QQ 重试发送失败: {e}"))?;
           }
@@ -504,7 +505,7 @@ pub async fn start_wechat_qr_login(raw_base_url: &str) -> Result<ImWechatQrStart
   let resp = client
     .get(&url)
     .headers(build_wechat_headers(None))
-    .send()
+    .send_local("消息通道")
     .await
     .map_err(|e| format!("请求微信 iLink 二维码失败: {e}"))?;
   let status = resp.status();
@@ -559,7 +560,7 @@ pub async fn poll_wechat_qr_login(
     HeaderName::from_static("ilink-app-clientversion"),
     HeaderValue::from_static("1"),
   );
-  let resp = match client.get(url).headers(headers).send().await {
+  let resp = match client.get(url).headers(headers).send_local("消息通道").await {
     Ok(r) => r,
     Err(e) if e.is_timeout() => {
       return Ok(ImWechatQrPollResult {
@@ -1603,7 +1604,7 @@ async fn run_wechat_ilink_worker(
         "get_updates_buf": cursor,
         "base_info": { "channel_version": "1.0.3" }
       }))
-      .send();
+      .send_local("消息通道");
 
     let resp_res = tokio::select! {
       _ = stop_rx.changed() => break,
@@ -1841,7 +1842,7 @@ async fn run_qq_bot_worker(
     let gw_url = format!("{api_base}/gateway");
     let gw_res = tokio::select! {
       _ = stop_rx.changed() => break,
-      res = client.get(&gw_url).header("Authorization", format!("QQBot {token}")).send() => res,
+      res = client.get(&gw_url).header("Authorization", format!("QQBot {token}")).send_local("消息通道") => res,
     };
     let ws_url = match gw_res {
       Ok(r) if r.status().is_success() => {
@@ -2300,3 +2301,5 @@ mod tests {
     assert_eq!(resolve_im_group_mentions("联系 test@muse.com", &members), (false, vec![]));
   }
 }
+
+use crate::privacy::Audited as _;

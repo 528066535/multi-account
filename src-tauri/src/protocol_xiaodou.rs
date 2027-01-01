@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::platform::{new_reqwest_client_builder, ImportedCookieSpec};
 use crate::protocol_client::{
   build_protocol_http_client, classify_media_kind, extract_markdown_media, ProtocolOutcome,
@@ -19,7 +20,6 @@ const XIAODOU_UA: &str = "com.larus.doubaom/16000040 (Linux; U; Android 14; zh_C
 const XIAODOU_API_ORIGIN: &str = "https://api-normal.doubao.com";
 const XIAODOU_WEB_ORIGIN: &str = "https://www.doubao.com";
 const XIAODOU_ACCOUNTS_ORIGIN: &str = "https://accounts.doubao.com";
-const XIAODOU_PASSPORT_APP_KEY: &str = "2094abfcccefaeaffd24c622475fba10";
 const XIAODOU_RESOURCE_TENANT_ID: &str = "4";
 const XIAODOU_AWS_REGION: &str = "cn-north-1";
 const XIAODOU_IMAGEX_DEFAULT_HOST: &str = "imagex.bytedanceapi.com";
@@ -549,7 +549,7 @@ async fn fetch_xiaodou_upload_auth(
     .post(&prepare_url)
     .headers(json_headers(cookie_header, "application/json"))
     .json(&prepare_body)
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     Ok(resp) => {
@@ -608,7 +608,7 @@ async fn fetch_xiaodou_upload_auth(
       .post(&auth_url)
       .headers(json_headers(cookie_header, "application/json"))
       .json(&body)
-      .send()
+      .send_local("Xiaodou")
       .await
     {
       Ok(resp) => {
@@ -684,7 +684,7 @@ async fn upload_xiaodou_binary(
       .request(method.clone(), &url)
       .headers(headers)
       .body(data.to_vec())
-      .send()
+      .send_local("Xiaodou")
       .await
       .map_err(|e| {
         format!(
@@ -758,7 +758,7 @@ async fn upload_via_imagex(
   let apply_resp = client
     .get(&apply_url)
     .headers(apply_headers)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("ApplyImageUpload 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
   let apply_status = apply_resp.status().as_u16();
@@ -836,7 +836,7 @@ async fn upload_via_imagex(
     .post(&commit_url)
     .headers(commit_headers)
     .body(commit_body)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("CommitImageUpload 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
   let commit_status = commit_resp.status().as_u16();
@@ -914,7 +914,7 @@ async fn upload_via_vod(
   let apply_resp = client
     .get(&apply_url)
     .headers(apply_headers)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("ApplyUploadInner 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
   let apply_status = apply_resp.status().as_u16();
@@ -996,7 +996,7 @@ async fn upload_via_vod(
     .post(&commit_url)
     .headers(commit_headers)
     .body(commit_body)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("CommitUploadInner 请求失败: {}", crate::protocol_client::format_reqwest_error(&e)))?;
   let commit_status = commit_resp.status().as_u16();
@@ -1068,7 +1068,7 @@ async fn register_xiaodou_resource(
     .post(&url)
     .headers(json_headers(cookie_header, "application/json"))
     .json(&body)
-    .send()
+    .send_local("Xiaodou")
     .await;
 }
 
@@ -1548,7 +1548,7 @@ async fn fetch_launch_bot_id(client: &reqwest::Client, cookie_header: &str) -> S
     .post(url)
     .headers(json_headers(cookie_header, "application/json"))
     .json(&json!({}))
-    .send()
+    .send_local("Xiaodou")
     .await
   else {
     return XIAODOU_DEFAULT_BOT_ID.to_string();
@@ -1582,7 +1582,7 @@ pub async fn fetch_account_status(
   let resp = match client
     .get(info_url)
     .headers(web_headers(cookie_header))
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     Ok(r) => r,
@@ -1651,7 +1651,7 @@ pub async fn fetch_account_status(
       .post(quota_url)
       .headers(json_headers(cookie_header, "application/json"))
       .json(&json!({}))
-      .send()
+      .send_local("Xiaodou")
   );
 
   let mut quota_text = None;
@@ -1718,14 +1718,14 @@ async fn pull_recent_conv(
     .post(&url)
     .headers(im_headers(cookie_header))
     .json(&body)
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     Ok(r) => r,
     Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
       crate::protocol_client::evict_protocol_http_client(proxy_url);
       match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 20) {
-        Ok(fresh) => match fresh.post(&url).headers(im_headers(cookie_header)).json(&body).send().await {
+        Ok(fresh) => match fresh.post(&url).headers(im_headers(cookie_header)).json(&body).send_local("Xiaodou").await {
           Ok(r) => r,
           Err(e) => {
             return ProtocolOutcome::FallbackWebView(format!(
@@ -3060,7 +3060,7 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
     .post(&chat_url)
     .headers(json_headers(cookie_header, "text/event-stream"))
     .json(&body)
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     Ok(r) => r,
@@ -3071,7 +3071,7 @@ pub async fn send_and_stream_reply_with_attachments_in_channel(
           .post(&chat_url)
           .headers(json_headers(cookie_header, "text/event-stream"))
           .json(&body)
-          .send()
+          .send_local("Xiaodou")
           .await
         {
           Ok(r) => {
@@ -3583,7 +3583,7 @@ pub async fn create_qr_login(proxy_url: Option<&url::Url>) -> Result<XiaodouQrSe
       .header(USER_AGENT, ua)
       .header(ACCEPT, "application/json")
       .header("Referer", "https://www.doubao.com/")
-      .send()
+      .send_local("Xiaodou")
       .await
     {
       Ok(r) => r,
@@ -3661,7 +3661,7 @@ async fn follow_passport_redirects(
     if !cookie_hdr.is_empty() {
       req = req.header(COOKIE, cookie_hdr);
     }
-    let Ok(hop_resp) = req.send().await else {
+    let Ok(hop_resp) = req.send_local("Xiaodou").await else {
       break;
     };
     collect_set_cookies(hop_resp.headers(), host, cookie_map);
@@ -3697,7 +3697,7 @@ pub async fn poll_qr_login(proxy_url: Option<&url::Url>, token: &str) -> Xiaodou
     .header(USER_AGENT, CHROME_UA)
     .header(ACCEPT, "application/json")
     .header("Referer", "https://www.doubao.com/")
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     Ok(r) => r,
@@ -3768,7 +3768,16 @@ fn base_passport_web_query() -> BTreeMap<&'static str, String> {
   ])
 }
 
+// Optional integration. Never ship a service key in source or in the built app.
+fn passport_app_key() -> Result<String, String> {
+  std::env::var("XIAODOU_PASSPORT_APP_KEY")
+    .ok()
+    .filter(|value| !value.trim().is_empty())
+    .ok_or_else(|| "未配置小豆短信登录所需的应用密钥".to_string())
+}
+
 fn compute_passport_sign_qs(
+  app_key: &str,
   query_params: &BTreeMap<&str, String>,
   body_params: &BTreeMap<&str, String>,
 ) -> (String, String) {
@@ -3783,7 +3792,7 @@ fn compute_passport_sign_qs(
     .map(|(k, v)| format!("{k}={v}"))
     .collect::<Vec<_>>()
     .join("&");
-  let raw = format!("{n}&{o}&app_key={XIAODOU_PASSPORT_APP_KEY}");
+  let raw = format!("{n}&{o}&app_key={app_key}");
   let digest = Sha256::digest(raw.as_bytes());
   let mut sign = String::with_capacity(64);
   for byte in digest {
@@ -3830,7 +3839,7 @@ async fn bootstrap_passport_csrf(
     .header(USER_AGENT, CHROME_UA)
     .header(ACCEPT, "application/json, text/javascript")
     .header("Referer", format!("{XIAODOU_ACCOUNTS_ORIGIN}/"))
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     collect_set_cookies(resp.headers(), ".doubao.com", cookie_map);
@@ -3856,7 +3865,7 @@ async fn bootstrap_passport_csrf(
     .header(USER_AGENT, CHROME_UA)
     .header(ACCEPT, "application/json, text/javascript")
     .header("Referer", format!("{XIAODOU_ACCOUNTS_ORIGIN}/"))
-    .send()
+    .send_local("Xiaodou")
     .await
   {
     collect_set_cookies(resp.headers(), ".doubao.com", cookie_map);
@@ -3930,6 +3939,7 @@ pub async fn send_sms_code(
   raw_mobile: &str,
 ) -> Result<XiaodouSmsSendResult, String> {
   let mobile = normalize_sms_mobile(raw_mobile)?;
+  let app_key = passport_app_key()?;
   let client = build_qr_http_client(proxy_url)?;
   let mut cookie_map = BTreeMap::<(String, String), ImportedCookieSpec>::new();
   let csrf_token = bootstrap_passport_csrf(&client, &mut cookie_map).await;
@@ -3942,7 +3952,7 @@ pub async fn send_sms_code(
   body_params.insert("type", xor_mix_encode("24"));
 
   let mut query_params = base_passport_web_query();
-  let (sign, qs) = compute_passport_sign_qs(&query_params, &body_params);
+  let (sign, qs) = compute_passport_sign_qs(&app_key, &query_params, &body_params);
   query_params.insert("qs", qs);
   query_params.insert("sign", sign);
 
@@ -3969,7 +3979,7 @@ pub async fn send_sms_code(
 
   let resp = req
     .body(body)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("发送验证码请求失败: {e}"))?;
 
@@ -4010,6 +4020,7 @@ pub async fn verify_sms_login(
     return Err("请输入 4-8 位短信验证码".to_string());
   }
 
+  let app_key = passport_app_key()?;
   let client = build_qr_http_client(proxy_url)?;
   let mut cookie_map = BTreeMap::<(String, String), ImportedCookieSpec>::new();
   for spec in pre_cookies {
@@ -4025,7 +4036,7 @@ pub async fn verify_sms_login(
   body_params.insert("mobile", xor_mix_encode(&mobile));
 
   let mut query_params = base_passport_web_query();
-  let (sign, qs) = compute_passport_sign_qs(&query_params, &body_params);
+  let (sign, qs) = compute_passport_sign_qs(&app_key, &query_params, &body_params);
   query_params.insert("qs", qs);
   query_params.insert("sign", sign);
 
@@ -4052,7 +4063,7 @@ pub async fn verify_sms_login(
 
   let resp = req
     .body(body)
-    .send()
+    .send_local("Xiaodou")
     .await
     .map_err(|e| format!("验证码登录请求失败: {e}"))?;
 
@@ -4417,7 +4428,7 @@ mod tests {
     b.insert("mix_mode", "1".to_string());
     b.insert("mobile", xor_mix_encode("+86 10000000000"));
     b.insert("type", xor_mix_encode("24"));
-    let (sign, qs) = compute_passport_sign_qs(&q, &b);
+    let (sign, qs) = compute_passport_sign_qs("unit-test-placeholder", &q, &b);
     assert_eq!(sign.len(), 64);
     assert!(sign.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     let expected_keys = q.keys().copied().collect::<Vec<_>>().join(",");
@@ -4674,3 +4685,5 @@ mod tests {
     assert_eq!(blocks[1]["content"]["text_block"]["text"], "请分析附件");
   }
 }
+
+use crate::privacy::Audited as _;

@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::storage::ComputerUseSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -75,7 +76,17 @@ pub fn reset_emergency_stop() {
 
 pub fn trigger_emergency_stop() {
   DESKTOP_STOP_FLAG.store(true, Ordering::SeqCst);
+  #[cfg(target_os = "macos")]
+  crate::protocol_muse::mac_files::stop_all();
   cancel_all_pending_desktop_approvals();
+}
+
+pub fn has_muse_folder(_key: &crate::storage::AccountKey) -> bool {
+  #[cfg(target_os = "macos")]
+  if _key.provider_id.is_muse() {
+    return crate::protocol_muse::mac_files::active(&_key.uuid);
+  }
+  false
 }
 
 pub fn is_emergency_stopped() -> bool {
@@ -3111,7 +3122,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
               reqwest::header::USER_AGENT,
               "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
             )
-            .send()
+            .send_local("桌面工具")
             .await
             .map_err(|e| format!("后台访问网页失败: {e}"))?;
           if r.status().is_redirection() {
@@ -3172,7 +3183,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
             reqwest::header::USER_AGENT,
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
           )
-          .send()
+          .send_local("桌面工具")
           .await
           .map_err(|e| format!("后台搜索失败: {e}"))?;
         let body = resp
@@ -3277,7 +3288,6 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     if is_emergency_stopped() {
       return Err("已触发急停，中止执行".to_string());
     }
-    crate::observability::record_feature("desktop_tool.exec");
     if name == "desktop_browser" {
       return execute_browser_tool(args).await;
     }
@@ -3554,3 +3564,5 @@ mod tests {
     }
   }
 }
+
+use crate::privacy::Audited as _;

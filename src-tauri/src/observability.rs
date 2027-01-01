@@ -1,13 +1,13 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::collections::{HashMap, VecDeque};
+use serde_json::Value;
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(test)]
 use uuid::Uuid;
 
 const LOG_FILE_NAME: &str = "diagnostics.log";
@@ -15,17 +15,12 @@ const LOG_BACKUP_NAME: &str = "diagnostics.log.1";
 const MAX_LOG_FILE_BYTES: u64 = 512 * 1024;
 const MAX_RING_LINES: usize = 600;
 const MAX_LINE_CHARS: usize = 600;
-const MAX_FEATURE_MAP_KEYS: usize = 128;
-
-static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
 static STATE: OnceLock<ObservabilityState> = OnceLock::new();
 static PANIC_HOOK_ONCE: Once = Once::new();
 
 struct ObservabilityState {
   app_data_dir: PathBuf,
-  session_salt: String,
   log_lock: Mutex<VecDeque<String>>,
-  feature_counts: Mutex<HashMap<String, u32>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -388,19 +383,6 @@ pub fn sanitize_diagnostic_text(input: &str) -> String {
   lines_out.join("\n")
 }
 
-fn daily_rotating_telemetry_id(salt: &str, now_ms: u64) -> String {
-  let utc_day = now_ms / 86_400_000;
-  let mut hasher = Sha256::new();
-  hasher.update(format!("diehao-telemetry-day-v1:{salt}:{utc_day}").as_bytes());
-  let digest = hasher.finalize();
-  let mut hex = String::with_capacity(32);
-  for b in &digest[..16] {
-    use std::fmt::Write as _;
-    let _ = write!(hex, "{b:02x}");
-  }
-  format!("day-{hex}")
-}
-
 fn load_recent_lines_from_disk(path: &Path) -> VecDeque<String> {
   let mut ring = VecDeque::with_capacity(MAX_RING_LINES);
   let Ok(raw) = fs::read_to_string(path) else {
@@ -441,39 +423,14 @@ fn install_panic_hook_once() {
 pub fn init(app_data_dir: PathBuf) {
   let _ = fs::create_dir_all(&app_data_dir);
   let _ = STATE.get_or_init(|| {
-    let session_salt = Uuid::new_v4().hyphenated().to_string();
     let log_path = app_data_dir.join(LOG_FILE_NAME);
     let initial_ring = load_recent_lines_from_disk(&log_path);
     ObservabilityState {
       app_data_dir,
-      session_salt,
       log_lock: Mutex::new(initial_ring),
-      feature_counts: Mutex::new(HashMap::new()),
     }
   });
   install_panic_hook_once();
-}
-
-pub fn get_install_id() -> String {
-  STATE
-    .get()
-    .map(|s| daily_rotating_telemetry_id(&s.session_salt, now_ms()))
-    .unwrap_or_else(|| daily_rotating_telemetry_id("uninitialized", now_ms()))
-}
-
-pub fn set_telemetry_enabled(enabled: bool) {
-  TELEMETRY_ENABLED.store(enabled, Ordering::Relaxed);
-  if !enabled {
-    if let Some(st) = STATE.get() {
-      if let Ok(mut map) = st.feature_counts.lock() {
-        map.clear();
-      }
-    }
-  }
-}
-
-pub fn is_telemetry_enabled() -> bool {
-  TELEMETRY_ENABLED.load(Ordering::Relaxed)
 }
 
 fn format_log_line(level: &str, category: &str, message: &str) -> String {
@@ -586,58 +543,6 @@ pub fn read_sanitized_logs(max_bytes: usize) -> (String, usize) {
   (capped, line_count)
 }
 
-pub fn is_valid_feature_name(raw: &str) -> bool {
-  let clean = raw.trim();
-  (1..=64).contains(&clean.len())
-    && clean
-      .bytes()
-      .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-pub fn record_feature(feature: &str) {
-  if !is_telemetry_enabled() {
-    return;
-  }
-  let clean = feature.trim();
-  if !is_valid_feature_name(clean) {
-    return;
-  }
-  let Some(st) = STATE.get() else {
-    return;
-  };
-  let Ok(mut map) = st.feature_counts.lock() else {
-    return;
-  };
-  if map.len() >= MAX_FEATURE_MAP_KEYS && !map.contains_key(clean) {
-    return;
-  }
-  let entry = map.entry(clean.to_string()).or_insert(0);
-  *entry = entry.saturating_add(1);
-}
-
-fn take_pending_features(st: &ObservabilityState) -> HashMap<String, u32> {
-  let Ok(mut map) = st.feature_counts.lock() else {
-    return HashMap::new();
-  };
-  std::mem::take(&mut *map)
-}
-
-fn restore_pending_features(st: &ObservabilityState, failed: HashMap<String, u32>) {
-  if !is_telemetry_enabled() || failed.is_empty() {
-    return;
-  }
-  let Ok(mut map) = st.feature_counts.lock() else {
-    return;
-  };
-  for (k, v) in failed {
-    if map.len() >= MAX_FEATURE_MAP_KEYS && !map.contains_key(&k) {
-      continue;
-    }
-    let entry = map.entry(k).or_insert(0);
-    *entry = entry.saturating_add(v);
-  }
-}
-
 pub fn normalized_platform_name() -> &'static str {
   if cfg!(target_os = "macos") {
     "macos"
@@ -656,107 +561,6 @@ pub fn normalized_platform_name() -> &'static str {
 
 pub fn os_info_label() -> String {
   format!("{} / {}", normalized_platform_name(), std::env::consts::ARCH)
-}
-
-pub async fn flush_telemetry_once(
-  base_url: &str,
-  locale: &str,
-) -> Result<usize, String> {
-  if !is_telemetry_enabled() {
-    return Ok(0);
-  }
-  let Some(st) = STATE.get() else {
-    return Ok(0);
-  };
-  let pending = take_pending_features(st);
-  let events: Vec<Value> = pending
-    .iter()
-    .map(|(feature, count)| json!({ "feature": feature, "count": count }))
-    .collect();
-  let count_len = events.len();
-  let clean_base = base_url.trim().trim_end_matches('/');
-  let url = format!("{clean_base}/v1/telemetry/batch");
-
-  let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
-    .timeout(Duration::from_secs(8))
-    .build()
-    .map_err(|e| format!("创建遥测 HTTP 客户端失败: {e}"))?;
-
-  let req = client.post(&url).json(&json!({
-    "installId": daily_rotating_telemetry_id(&st.session_salt, now_ms()),
-    "platform": normalized_platform_name(),
-    "arch": std::env::consts::ARCH,
-    "osVersion": os_info_label(),
-    "appVersion": env!("CARGO_PKG_VERSION"),
-    "locale": locale,
-    "isPro": false,
-    "events": events,
-  }));
-
-  match req.send().await {
-    Ok(resp) if resp.status().is_success() => Ok(count_len),
-    Ok(resp) => {
-      restore_pending_features(st, pending);
-      Err(format!("遥测上报 HTTP {}", resp.status().as_u16()))
-    }
-    Err(err) => {
-      restore_pending_features(st, pending);
-      Err(format!("遥测上报失败: {err}"))
-    }
-  }
-}
-
-pub async fn submit_diagnostic_report_to_server(
-  base_url: &str,
-  access_token: Option<&str>,
-  summary: &str,
-  meta: &Value,
-  logs: &str,
-) -> Result<String, String> {
-  let clean_base = base_url.trim().trim_end_matches('/');
-  let url = format!("{clean_base}/v1/diagnostics/report");
-
-  let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
-    .timeout(Duration::from_secs(15))
-    .build()
-    .map_err(|e| format!("创建日志上报 HTTP 客户端失败: {e}"))?;
-
-  let clean_summary = sanitize_diagnostic_text(summary);
-  let clean_logs = sanitize_diagnostic_text(logs);
-  let mut req = client.post(&url).json(&json!({
-    "installId": get_install_id(),
-    "platform": normalized_platform_name(),
-    "appVersion": env!("CARGO_PKG_VERSION"),
-    "osInfo": os_info_label(),
-    "summary": clean_summary.chars().take(500).collect::<String>(),
-    "meta": meta,
-    "logs": clean_logs,
-  }));
-  if let Some(tok) = access_token.map(str::trim).filter(|s| !s.is_empty()) {
-    req = req.bearer_auth(tok);
-  }
-
-  let resp = req.send().await.map_err(|e| format!("日志上报网络失败: {e}"))?;
-  let status = resp.status();
-  let body_text = resp.text().await.unwrap_or_default();
-  if !status.is_success() {
-    let msg = serde_json::from_str::<Value>(&body_text)
-      .ok()
-      .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(ToString::to_string))
-      .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-    return Err(format!("日志上报失败: {msg}"));
-  }
-
-  let parsed: Value = serde_json::from_str(&body_text)
-    .map_err(|_| "日志上报响应格式异常".to_string())?;
-  let report_id = parsed
-    .get("reportId")
-    .and_then(|v| v.as_str())
-    .map(str::trim)
-    .filter(|s| !s.is_empty())
-    .ok_or_else(|| "服务端未返回工单号".to_string())?
-    .to_string();
-  Ok(report_id)
 }
 
 #[cfg(test)]
@@ -800,16 +604,12 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert!(clean.contains("C:\\Users\\<USER>\\AppData"));
   }
 
-  static TELEMETRY_TEST_LOCK: Mutex<()> = Mutex::new(());
-
   #[test]
-  fn ring_buffer_and_telemetry_aggregation_work() {
+  fn local_ring_buffer_is_sanitized() {
     let dir = std::env::temp_dir().join(format!("maam-obs-test-{}", Uuid::new_v4().simple()));
     let st = ObservabilityState {
       app_data_dir: dir.clone(),
-      session_salt: Uuid::new_v4().hyphenated().to_string(),
       log_lock: Mutex::new(VecDeque::new()),
-      feature_counts: Mutex::new(HashMap::new()),
     };
     let _ = fs::create_dir_all(&dir);
 
@@ -823,41 +623,7 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert!(tail.len() <= 80);
     assert!(tail.contains("event-9"));
 
-    {
-      let mut map = st.feature_counts.lock().unwrap();
-      map.insert("chat.direct.send".to_string(), 3);
-    }
-    let taken = take_pending_features(&st);
-    assert_eq!(taken.get("chat.direct.send"), Some(&3));
-    assert!(st.feature_counts.lock().unwrap().is_empty());
-
-    {
-      let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
-      let prev_enabled = TELEMETRY_ENABLED.swap(true, Ordering::Relaxed);
-      restore_pending_features(&st, taken);
-      assert_eq!(st.feature_counts.lock().unwrap().get("chat.direct.send"), Some(&3));
-      TELEMETRY_ENABLED.store(prev_enabled, Ordering::Relaxed);
-    }
-
     let _ = fs::remove_dir_all(&dir);
-  }
-
-  #[test]
-  fn telemetry_defaults_on_and_id_rotates_daily() {
-    {
-      let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
-      assert!(TELEMETRY_ENABLED.load(Ordering::Relaxed));
-    }
-    let id1 = daily_rotating_telemetry_id("salt-a", 1_700_000_000_000);
-    let id1_same_day = daily_rotating_telemetry_id("salt-a", 1_700_000_000_000 + 3_600_000);
-    let id2_next_day = daily_rotating_telemetry_id("salt-a", 1_700_000_000_000 + 86_400_000);
-    let id_other_salt = daily_rotating_telemetry_id("salt-b", 1_700_000_000_000);
-    assert_eq!(id1, id1_same_day);
-    assert_ne!(id1, id2_next_day);
-    assert_ne!(id1, id_other_salt);
-    assert!(id1.starts_with("day-"));
-    assert!((8..=64).contains(&id1.len()));
-    assert!(id1.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
   }
 
   #[test]

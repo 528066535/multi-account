@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 impl SessionManager {
@@ -2431,6 +2432,7 @@ impl SessionManager {
       .center()
       .disable_drag_drop_handler()
       .on_navigation(move |nav_url| {
+        crate::privacy::visit(nav_url, "网页导航");
         matches!(
           classify_top_level_url(&spec_nav, nav_url, true),
           NavigationDecision::AllowBlank | NavigationDecision::AllowHttps

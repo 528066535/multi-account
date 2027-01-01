@@ -1,6 +1,6 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 use crate::storage::TranslateTextResult;
-use serde_json::Value;
 
 enum TranslateCandidate {
   ProtocolAccount {
@@ -140,7 +140,6 @@ impl SessionManager {
         locked.store.notes.truncate(500);
       }
       locked.persist_metadata()?;
-      crate::observability::record_feature("note.save");
       self.mark_store_dirty();
       let saved_note = locked
         .store
@@ -937,6 +936,13 @@ impl SessionManager {
       "```\n",
       "可用节点 kind：`asset`(上传图片/素材)、`text`(脚本/提示词)、`ai_image`(AI生图，可选 candidate_count/aspect_ratio)、`ai_video`(AI生视频，可选 duration_secs/aspect_ratio)、`llm`(大模型处理)、`export`(导出)。先直接给出可落地的工作流 JSON，无需反复追问。"
     )
+  }
+
+  pub(super) fn direct_desktop_prompt(locked: &InnerState, key: &AccountKey) -> Option<String> {
+    if crate::desktop_tools::has_muse_folder(key) {
+      return None;
+    }
+    Self::build_context_desktop_prompt(locked)
   }
 
   pub(super) fn build_context_desktop_prompt(locked: &InnerState) -> Option<String> {
@@ -1759,6 +1765,10 @@ impl SessionManager {
     assistant_msg_id: &str,
     raw_reply: &str,
   ) {
+    // A text code block must not widen a read-only folder grant.
+    if crate::desktop_tools::has_muse_folder(key) {
+      return;
+    }
     let target_name = {
       let locked = self.inner.lock().await;
       locked
@@ -3574,7 +3584,7 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       let previous = locked.store.settings.clone();
       let next_prevent_sleep = prevent_sleep.unwrap_or(previous.prevent_sleep);
-      let next_telemetry_enabled = telemetry_enabled.unwrap_or(previous.telemetry_enabled);
+      let _ = telemetry_enabled; // Legacy client field, ignored in local builds.
       let next_isolate = isolate_same_proxy_keep_alive.unwrap_or(previous.isolate_same_proxy_keep_alive);
       let next_shared_ip_warning = shared_ip_warning_enabled.unwrap_or(previous.shared_ip_warning_enabled);
       let next_max_warm = max_warm_desktop_views
@@ -3668,7 +3678,7 @@ impl SessionManager {
       }
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.prevent_sleep = next_prevent_sleep;
-      locked.store.settings.telemetry_enabled = next_telemetry_enabled;
+      locked.store.settings.telemetry_enabled = false;
       locked.store.settings.telemetry_consent_version =
         crate::storage::CURRENT_TELEMETRY_CONSENT_VERSION;
       locked.store.settings.global_shortcut = shortcut;
@@ -3733,7 +3743,6 @@ impl SessionManager {
       self.minimize_to_tray.store(minimize_to_tray, Ordering::SeqCst);
       #[cfg(desktop)]
       crate::platform::set_prevent_sleep(next_prevent_sleep);
-      crate::observability::set_telemetry_enabled(next_telemetry_enabled);
       self.auto_approve.store(next_auto_approve, Ordering::SeqCst);
       self.ui_zoom_percent.store(next_ui_zoom, Ordering::SeqCst);
       locked.global_shortcut_active = global_shortcut_active;
@@ -4303,79 +4312,8 @@ impl SessionManager {
         .await;
     }
 
-    // Default: "free" translation endpoint
-    let relay_proxy_cfg = if relay_enabled {
-      let sidecar_proxy = crate::singbox_sidecar::get_relay_local_proxy();
-      if sidecar_proxy.is_some() {
-        let _ = (&relay_pool_id, &relay_proxy_url);
-        sidecar_proxy
-      } else {
-        #[cfg(desktop)]
-        {
-          self
-            .resolve_external_proxy_url(
-              "__translate__",
-              "free",
-              None,
-              relay_pool_id.as_deref(),
-              relay_proxy_url.as_deref(),
-            )
-            .await
-            .ok()
-            .flatten()
-        }
-        #[cfg(not(desktop))]
-        {
-          let _ = (relay_pool_id, relay_proxy_url);
-          None
-        }
-      }
-    } else {
-      let _ = (relay_pool_id, relay_proxy_url);
-      None
-    };
-    let client = crate::protocol_client::build_protocol_http_client(relay_proxy_cfg.as_ref(), 15)?;
-    let url_qs = url::form_urlencoded::Serializer::new(String::new())
-      .append_pair("client", "gtx")
-      .append_pair("sl", "auto")
-      .append_pair("tl", target_lang)
-      .append_pair("dt", "t")
-      .finish();
-    let form_body = url::form_urlencoded::Serializer::new(String::new())
-      .append_pair("q", &clipped_text)
-      .finish();
-    let req_url = format!("https://translate.googleapis.com/translate_a/single?{url_qs}");
-    let resp = client
-      .post(&req_url)
-      .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded; charset=UTF-8")
-      .body(form_body)
-      .send()
-      .await
-      .map_err(|e| format!("免费翻译请求失败: {e}"))?;
-    if !resp.status().is_success() {
-      return Err(format!("免费翻译服务返回 HTTP {}", resp.status().as_u16()));
-    }
-    let val: Value = resp
-      .json()
-      .await
-      .map_err(|e| format!("解析翻译结果失败: {e}"))?;
-    let mut out = String::new();
-    if let Some(segs) = val.get(0).and_then(|v| v.as_array()) {
-      for seg in segs {
-        if let Some(part) = seg.get(0).and_then(|v| v.as_str()) {
-          out.push_str(part);
-        }
-      }
-    }
-    let trimmed = out.trim().to_string();
-    if trimmed.is_empty() {
-      return Err("未获取到翻译结果".to_string());
-    }
-    Ok(TranslateTextResult {
-      translated_text: trimmed,
-      engine: "free".to_string(),
-      account_name: None,
-    })
+    let _ = (relay_enabled, relay_pool_id, relay_proxy_url);
+    Err("本地版已关闭公共翻译服务。可在设置中指定自己的翻译账号。".into())
   }
 }
 

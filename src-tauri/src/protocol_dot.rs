@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::protocol_client::{build_protocol_http_client, ProtocolOutcome, ProtocolReply, SubmissionCheckpoint};
 use crate::storage::{GroupMediaAttachment, QuotaDetail};
 use base64::Engine as _;
@@ -258,7 +259,7 @@ async fn backend_api_json(
     if let Some(ref json_body) = body {
       req = req.json(json_body);
     }
-    req.send()
+    req.send_local("Dot")
   };
 
   let resp = match send_with(client).await {
@@ -1067,7 +1068,7 @@ async fn fetch_dot_binary_url(
         .header(reqwest::header::ACCEPT, "*/*");
     }
     let mut resp = req
-      .send()
+      .send_local("Dot")
       .await
       .map_err(|e| (None, format!("请求失败: {}", crate::protocol_client::format_reqwest_error(&e))))?;
     let code = resp.status().as_u16();
@@ -1350,7 +1351,7 @@ async fn download_avatar_as_data_url(
   if is_openai_host {
     req = req.headers(build_backend_api_headers(session));
   }
-  let resp = req.send().await.ok()?;
+  let resp = req.send_local("Dot").await.ok()?;
   if !resp.status().is_success() {
     return None;
   }
@@ -1940,7 +1941,7 @@ async fn upload_dot_room_attachments(
         .post(&url)
         .headers(headers)
         .body(body.clone())
-        .send()
+        .send_local("Dot")
     };
     let resp = match send_with(&client).await {
       Ok(r) => r,
@@ -2816,7 +2817,7 @@ pub async fn exchange_oauth_code(
       "application/x-www-form-urlencoded",
     )
     .body(form_body)
-    .send()
+    .send_local("Dot")
     .await
     .map_err(|e| format!("换取 OpenAI Token 失败: {e}"))?;
   let status = resp.status();
@@ -2845,7 +2846,7 @@ pub async fn refresh_oauth_token(
         "application/x-www-form-urlencoded",
       )
       .body(form_body.clone())
-      .send()
+      .send_local("Dot")
   };
   let resp = match send_token(&client).await {
     Ok(r) => r,
@@ -3341,7 +3342,7 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
   let resp = match client
     .get(DOT_WHAM_USAGE_URL)
     .headers(build_headers())
-    .send()
+    .send_local("Dot")
     .await
   {
     Ok(r) => r,
@@ -3354,7 +3355,7 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
       match fresh_cli
         .get(DOT_WHAM_USAGE_URL)
         .headers(build_headers())
-        .send()
+        .send_local("Dot")
         .await
       {
         Ok(r) => r,
@@ -3401,7 +3402,7 @@ pub async fn fetch_session_info(
       .header(reqwest::header::ACCEPT, "application/json")
       .header(reqwest::header::REFERER, "https://chatgpt.com/dots")
       .header(reqwest::header::ORIGIN, DOT_WEB_ORIGIN)
-      .send()
+      .send_local("Dot")
   };
   let resp = match send_session(&client).await {
     Ok(r) => r,
@@ -3599,7 +3600,7 @@ async fn asb_unary_rpc(
       .post(DOT_ASB_GRPC_URL)
       .headers(build_asb_headers(session, "application/json"))
       .json(&payload)
-      .send()
+      .send_local("Dot")
   };
   let is_idempotent = method != "AddUserMessage";
   let resp = match send_rpc(client).await {
@@ -4007,7 +4008,7 @@ async fn send_and_stream_via_asb(
       .post(DOT_ASB_GRPC_URL)
       .headers(build_asb_headers(session, "application/x-ndjson"))
       .json(&attach_payload)
-      .send()
+      .send_local("Dot")
   };
   let mut attach_resp = match send_attach(client).await {
     Ok(r) => r,
@@ -5325,3 +5326,5 @@ mod tests {
     assert!(err.contains("20MB"));
   }
 }
+
+use crate::privacy::Audited as _;

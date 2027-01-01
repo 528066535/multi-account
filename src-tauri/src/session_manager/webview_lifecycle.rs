@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 impl SessionManager {
@@ -134,6 +135,12 @@ impl SessionManager {
       return Ok(());
     }
     locked.modal_active = active;
+    // With only the manager visible, reordering or refocusing the same WKWebView
+    // is redundant. Keep the flag for any account window created while open.
+    #[cfg(target_os = "macos")]
+    if locked.warm_pool.is_empty() && locked.active_slot.is_none() && locked.desktop_extra_webviews.is_empty() {
+      return Ok(());
+    }
     #[cfg(desktop)]
     Self::apply_desktop_layout_locked(app, &locked);
     #[cfg(not(desktop))]
@@ -170,7 +177,7 @@ impl SessionManager {
     }
     #[cfg(target_os = "macos")]
     if let Some(win) = app.get_window("main") {
-      platform::position_macos_traffic_lights(&win, 28.0 * factor, 39.0 * factor);
+      platform::position_macos_traffic_lights(&win, factor);
     }
     #[cfg(target_os = "ios")]
     {
@@ -970,8 +977,6 @@ impl SessionManager {
 
     let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
     if !is_cold_start && !key.provider_id.is_external() {
-      crate::observability::record_feature("account.switch");
-      crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
     }
 
     let (needs_cue_probe, needs_lw_probe, should_resume_pull) = {
@@ -2268,6 +2273,7 @@ impl SessionManager {
     let muse_connector_nav_active = Arc::new(AtomicBool::new(false));
     let mut builder = builder
     .on_navigation(move |url| {
+      crate::privacy::visit(url, "网页导航");
       if !alive_nav.load(Ordering::SeqCst) {
         return false;
       }
@@ -2493,6 +2499,7 @@ impl SessionManager {
         }
       })
       .on_navigation(move |nav_url| {
+        crate::privacy::visit(nav_url, "网页导航");
         if !alive_popup_nav.load(Ordering::SeqCst)
           || !Self::is_view_visible_for_popup(
             &active_vid_popup_nav,
@@ -5039,6 +5046,7 @@ impl SessionManager {
       )
       .focused(false)
       .on_navigation(|nav_url| {
+        crate::privacy::visit(nav_url, "网页导航");
         if nav_url.as_str() == "about:blank" {
           return true;
         }
@@ -5699,6 +5707,10 @@ impl SessionManager {
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
 
     let was_authenticated = target.auth_state == AuthState::Authenticated;
+    #[cfg(target_os = "macos")]
+    if key.provider_id.is_muse() {
+      crate::protocol_muse::mac_files::stop(&key.uuid);
+    }
     let alias = target.alias.clone();
     let revert_placeholder = target.auto_alias && target.alias == "已登录账号";
     let store_changed = revert_placeholder

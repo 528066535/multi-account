@@ -1,4 +1,7 @@
 /// <reference types="vite/client" />
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
+import { privacyPanel, bindPrivacyPanel } from "./privacy";
+import { bindMuseFolders, museFolderButton, museFolderSettings } from "./museFolders";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
@@ -28,17 +31,9 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 
-const PROMO_UI_ENABLED =
-  ((import.meta.env.VITE_MAAM_ENABLE_PROMO as string | undefined) || "").trim() === "1";
+const PROMO_UI_ENABLED = false;
 const GITHUB_UI_ENABLED = false;
 const ACCOUNT_UI_ENABLED = false;
-
-function trackFeature(feature: string): void {
-  if (!PROMO_UI_ENABLED) return;
-  const clean = feature.trim().toLowerCase().replace(/[^a-z0-9._-]/g, "_").slice(0, 64);
-  if (!clean) return;
-  void invoke("record_telemetry_feature", { feature: clean }).catch(() => {});
-}
 
 function logClientDiagnostic(level: "INFO" | "WARN" | "ERROR", category: string, message: string): void {
   const trimmed = String(message ?? "").trim().slice(0, 500);
@@ -67,6 +62,8 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import "./dropdowns.css";
+import { bindDesktopDropdowns } from "./dropdowns";
 import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 const pluginsBridge = getAgentPluginsBridge();
 import {
@@ -2723,17 +2720,8 @@ const ICON_PANEL_RIGHT_OPEN = `<svg width="15" height="15" viewBox="0 0 24 24" f
 const ICON_PANEL_RIGHT_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/><polyline points="10 9 13 12 10 15"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const CUSTOM_UPDATE_REPO = ((import.meta.env.VITE_MAAM_UPDATE_REPO as string | undefined) || "")
-  .trim()
-  .replace(/^https?:\/\/github\.com\//i, "")
-  .replace(/\.git$/i, "")
-  .replace(/^\/+|\/+$/g, "");
-const AUTO_CHECK_UPDATES_ENABLED =
-  /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(CUSTOM_UPDATE_REPO) &&
-  !/^(disabled|off|none)$/i.test(CUSTOM_UPDATE_REPO);
-const PROJECT_GITHUB_URL = AUTO_CHECK_UPDATES_ENABLED
-  ? `https://github.com/${CUSTOM_UPDATE_REPO}`
-  : "https://github.com/ldjx7/multi-agent-account-manager";
+const AUTO_CHECK_UPDATES_ENABLED = false;
+const PROJECT_GITHUB_URL = "https://github.com/528066535/multi-account";
 const ICON_GITHUB = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
@@ -2742,6 +2730,9 @@ const ICON_DASHBOARD = `<svg width="20" height="20" viewBox="0 0 24 24" fill="no
 const ICON_TEMPLATE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
 const ICON_HISTORY = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>`;
 const ICON_BRAIN = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg>`;
+const ICON_ATTACHMENT = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m20.5 11.5-8.9 8.9a6 6 0 0 1-8.5-8.5l9.7-9.1a4 4 0 0 1 5.7 5.6l-9.6 9.4a2 2 0 0 1-2.8-2.9l8.6-8.3"/></svg>`;
+const ICON_WORKFLOW = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M10 4c1.2 6 2.6 7.5 8 8.5-5.4 1-6.8 2.5-8 8.5-1-6-2.6-7.5-8-8.5C7.4 11.5 9 10 10 4Z"/><path d="M19 2v6m-3-3h6" stroke-linecap="round"/></svg>`;
+const ICON_CHAT_PIN = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M6 3h12l-2 2v5l4 4v1H4v-1l4-4V5zM12 15v6"/></svg>`;
 const ICON_NOTEBOOK_SM = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><line x1="8" y1="7" x2="15" y2="7"/></svg>`;
 
 const CUSTOM_SITE_PRESETS: Array<{ name: string; shortName: string; entryUrl: string; allowedHosts: string }> = [
@@ -3022,7 +3013,9 @@ function cycleThemeMode(): void {
 applyTheme();
 
 const APPEARANCE_STORAGE_KEY = "maam_appearance_v1";
+const DEFAULT_ACCENT = "#07c160";
 const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
+  { label: "微信绿", color: DEFAULT_ACCENT },
   { label: "紫罗兰", color: "#6d28d9" },
   { label: "科技蓝", color: "#2563eb" },
   { label: "青碧", color: "#0891b2" },
@@ -3033,7 +3026,7 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: "#2563eb",
+  accent: DEFAULT_ACCENT,
   density: "comfortable",
   glassBlurPx: 28,
   reduceMotion: false,
@@ -3067,30 +3060,11 @@ function loadAppearanceConfig(): AppearanceConfig {
 
 let appearanceConfig: AppearanceConfig = loadAppearanceConfig();
 
-function darkenHex(hex: string, ratio = 0.14): string {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return hex;
-  const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * (1 - ratio)));
-  const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * (1 - ratio)));
-  const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * (1 - ratio)));
-  return `#${[r, g, b].map((n) => n.toString(16).padStart(2, "0")).join("")}`;
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return `rgba(37, 99, 235, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
 function applyAppearance(): void {
   const rootEl = document.documentElement;
-  rootEl.style.setProperty("--primary", appearanceConfig.accent);
-  rootEl.style.setProperty("--primary-hover", darkenHex(appearanceConfig.accent, 0.14));
-  rootEl.style.setProperty("--primary-soft", hexToRgba(appearanceConfig.accent, 0.14));
-  rootEl.style.setProperty("--accent", appearanceConfig.accent);
+  const customAccent = appearanceConfig.accent.toLowerCase() !== DEFAULT_ACCENT;
+  rootEl.style.setProperty("--custom-accent", customAccent ? appearanceConfig.accent : "");
+  rootEl.toggleAttribute("data-custom-accent", customAccent);
   rootEl.style.setProperty("--glass-blur", `${appearanceConfig.glassBlurPx}px`);
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
@@ -3317,7 +3291,6 @@ const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
 const DESKTOP_PINNED_IDS_KEY = "maam.desktop.pinnedIds";
 const DESKTOP_CHAT_SORT_MODE_KEY = "maam.desktop.chatSortMode";
 const DESKTOP_CHAT_ORDER_KEY = "maam.desktop.chatOrder";
-const CHAT_LAST_TOUCH_MS_KEY = "maam.chat.lastTouchMs";
 const DESKTOP_SIDEBAR_LAYOUT_KEY = "maam_desktop_sidebar_layout_v1";
 const DESKTOP_SPLIT_SOCIAL_KEY = "maam_desktop_split_social_v1";
 const DESKTOP_SPLIT_VIEW_MODE_KEY = "maam_desktop_split_view_mode_v1";
@@ -3331,7 +3304,7 @@ const DESKTOP_RAIL_DEFAULT_W = 60;
 const DESKTOP_RAIL_MIN_W = 52;
 const DESKTOP_RAIL_MAX_W = 124;
 const DESKTOP_RAIL_COLLAPSE_THRESHOLD = 36;
-const DESKTOP_LIST_DEFAULT_W = 268;
+const DESKTOP_LIST_DEFAULT_W = 278;
 const DESKTOP_LIST_MIN_W = 168;
 const DESKTOP_LIST_MAX_W = 560;
 const DESKTOP_LIST_COLLAPSE_THRESHOLD = 112;
@@ -3675,15 +3648,15 @@ function syncDesktopLeftPaneWidthToBackend(immediate = false): void {
     if (document.body.scrollTop !== 0) {
       document.body.scrollTop = 0;
     }
-    const rawWidth = stageRect ? stageRect.left + 1 : getDesktopLeftPaneWidth();
-    const headerBottom = headerEl ? headerEl.getBoundingClientRect().bottom : 130;
+    const rawWidth = stageRect ? stageRect.left : getDesktopLeftPaneWidth();
+    const headerBottom = headerEl ? headerEl.getBoundingClientRect().bottom : 100;
     const rawTop = stageRect ? Math.max(headerBottom, stageRect.top + 1) : headerBottom;
-    const rawRightInset = stageRect && vw > 0 ? vw - stageRect.right + 1 : 15;
-    const rawBottomInset = stageRect && vh > 0 ? vh - stageRect.bottom + 1 : 15;
+    const rawRightInset = stageRect && vw > 0 ? vw - stageRect.right : 0;
+    const rawBottomInset = stageRect && vh > 0 ? vh - stageRect.bottom : 0;
     const width = Number.isFinite(rawWidth) ? Math.max(0, rawWidth) : getDesktopLeftPaneWidth();
-    const topOffset = Number.isFinite(rawTop) && rawTop > 0 ? rawTop : 130;
-    const rightInset = Number.isFinite(rawRightInset) ? Math.max(0, rawRightInset) : 15;
-    const bottomInset = Number.isFinite(rawBottomInset) ? Math.max(0, rawBottomInset) : 15;
+    const topOffset = Number.isFinite(rawTop) && rawTop > 0 ? rawTop : 100;
+    const rightInset = Number.isFinite(rawRightInset) ? Math.max(0, rawRightInset) : 0;
+    const bottomInset = Number.isFinite(rawBottomInset) ? Math.max(0, rawBottomInset) : 0;
     const key = `${width.toFixed(1)}|${topOffset.toFixed(1)}|${rightInset.toFixed(1)}|${bottomInset.toFixed(1)}|${vw.toFixed(1)}|${vh.toFixed(1)}`;
     if (lastSyncedDesktopLayoutKey === key) return;
     lastSyncedDesktopLayoutKey = key;
@@ -3732,8 +3705,8 @@ function applyDesktopSidebarDom(animate = false): void {
   const lw = getEffectiveListWidth();
   const isMac = snapshot?.platform === "macos";
   const topbarPl = isMac ? 92 : 14;
-  const listSearchPl = 10;
-  const stageHeaderPl = 14;
+  const listSearchPl = 12;
+  const stageHeaderPl = 20;
 
   shell.style.setProperty("--wx-rail-w", `${rw}px`);
   shell.style.setProperty("--wx-list-w", `${lw}px`);
@@ -4023,7 +3996,7 @@ function computeDesktopSplitLayout(): {
   minPaneW: number;
   splitWidth: number;
 } {
-  const rightRailSpace = 76;
+  const rightRailSpace = 62;
   if (!isDesktopSplitRightVisible()) {
     return {
       effectiveListVisible: false,
@@ -4036,9 +4009,9 @@ function computeDesktopSplitLayout(): {
   const leftVisible = isDesktopSplitLeftVisible();
   const leftW = leftVisible ? getDesktopLeftPaneWidth() : 0;
   const minStageW = leftVisible ? 280 : 0;
-  const availWithList = window.innerWidth - leftW - minStageW - rightRailSpace - 230;
+  const availWithList = window.innerWidth - leftW - minStageW - rightRailSpace - 216;
   const effectiveListVisible = desktopSplitSocialListVisible && availWithList >= 260;
-  const rightExtra = rightRailSpace + (effectiveListVisible ? 230 : 0);
+  const rightExtra = rightRailSpace + (effectiveListVisible ? 216 : 0);
   const avail = window.innerWidth - leftW - minStageW - rightExtra;
   const maxAllowed = Math.max(220, Math.min(960, avail));
   const minPaneW = Math.min(260, maxAllowed);
@@ -4061,46 +4034,30 @@ function saveDesktopChatSortMode(mode: DesktopChatSortMode): void {
     localStorage.setItem(DESKTOP_CHAT_SORT_MODE_KEY, mode);
   } catch {}
 }
-function loadChatLastTouchMap(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(CHAT_LAST_TOUCH_MS_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "number" && Number.isFinite(v) && v > 0) {
-        out[k] = v;
-      }
+// The preview follows the current topic. Only confirmed sends affect the account's position.
+function chatMessageTimes(chat?: Pick<CueDirectChatRecord, "messages" | "archivedTopics">) {
+  let latestMs = 0;
+  let lastSentMs = 0;
+  const recordSend = (message: GroupChatMessage) => {
+    if (
+      message.createdAtMs > lastSentMs &&
+      message.role === "user" &&
+      message.status === "done" &&
+      !message.id.startsWith("__optimistic_user_")
+    ) {
+      lastSentMs = message.createdAtMs;
     }
-    return out;
-  } catch {
-    return {};
+  };
+  for (const message of chat?.messages ?? []) {
+    if (message.createdAtMs > latestMs) latestMs = message.createdAtMs;
+    recordSend(message);
   }
-}
-let chatLastTouchMs: Record<string, number> = loadChatLastTouchMap();
-function touchChatActivity(entryId: string, ts = Date.now()): void {
-  if (!entryId || !Number.isFinite(ts) || ts <= 0) return;
-  if ((chatLastTouchMs[entryId] ?? 0) >= ts) return;
-  chatLastTouchMs[entryId] = ts;
-  const entries = Object.entries(chatLastTouchMs);
-  if (entries.length > 200) {
-    entries.sort((a, b) => b[1] - a[1]);
-    chatLastTouchMs = Object.fromEntries(entries.slice(0, 200));
+  for (const topic of chat?.archivedTopics ?? []) {
+    for (const message of topic.messages) recordSend(message);
   }
-  try {
-    localStorage.setItem(CHAT_LAST_TOUCH_MS_KEY, JSON.stringify(chatLastTouchMs));
-  } catch {}
+  return { latestMs, lastSentMs };
 }
-function latestMessageTimestamp(messages?: Array<{ createdAtMs?: number }>): number {
-  if (!messages || messages.length === 0) return 0;
-  let maxTs = 0;
-  for (const m of messages) {
-    if (typeof m.createdAtMs === "number" && m.createdAtMs > maxTs) {
-      maxTs = m.createdAtMs;
-    }
-  }
-  return maxTs;
-}
+
 function loadDesktopChatOrder(): string[] {
   try {
     const raw = localStorage.getItem(DESKTOP_CHAT_ORDER_KEY);
@@ -4126,7 +4083,7 @@ function collectAllChatEntryIds(state: ManagerSnapshot | null | undefined): stri
 }
 
 function sortChatEntries<
-  T extends { id: string; pinned: boolean; orderRank: number; timeMs: number; activityMs: number }
+  T extends { id: string; pinned: boolean; orderRank: number; createdAtMs: number; lastSentMs: number }
 >(entries: T[]): void {
   const orderIndexMap = new Map<string, number>();
   desktopChatOrder.forEach((entryId, idx) => orderIndexMap.set(entryId, idx));
@@ -4143,13 +4100,13 @@ function sortChatEntries<
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (a.pinned) return compareManual(a, b);
     if (desktopChatSortMode === "recent") {
-      if (a.activityMs !== b.activityMs) return b.activityMs - a.activityMs;
+      if (a.lastSentMs !== b.lastSentMs) return b.lastSentMs - a.lastSentMs;
       const ai = orderIndexMap.get(a.id);
       const bi = orderIndexMap.get(b.id);
       if (ai !== undefined && bi !== undefined) return ai - bi;
       if (ai !== undefined) return -1;
       if (bi !== undefined) return 1;
-      if (a.timeMs !== b.timeMs) return b.timeMs - a.timeMs;
+      if (a.createdAtMs !== b.createdAtMs) return b.createdAtMs - a.createdAtMs;
       return a.orderRank - b.orderRank;
     }
     return compareManual(a, b);
@@ -4208,10 +4165,16 @@ let lastSyncedDesktopOverlayActive = false;
 let desktopOverlaySyncSeq = 0;
 
 function waitNextFramePainted(): Promise<void> {
+  // WebKit may suspend frame callbacks when a window is obscured.
   return new Promise((resolve) => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => resolve());
-    });
+    let frame = 0;
+    const finish = () => {
+      clearTimeout(deadline);
+      cancelAnimationFrame(frame);
+      resolve();
+    };
+    const deadline = window.setTimeout(finish, 100);
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(finish); });
   });
 }
 
@@ -4870,8 +4833,8 @@ function buildSidebarQuotaSummary(
 function renderSidebarQuotaStrip(acc: AccountRecord, summary: SidebarQuotaSummary | null): string {
   const vInfo = computeMuseVideoQuotaInfo(acc);
   const videoTagHtml =
-    vInfo && vInfo.sidebarCompactLabel
-      ? `<span class="wx-quota-video-tag ${vInfo.tone}${vInfo.isIdle ? " is-idle" : ""}" title="${escapeHtml(vInfo.tooltip)}">${escapeHtml(vInfo.sidebarCompactLabel)}</span>`
+    vInfo && !vInfo.isIdle && vInfo.sidebarCompactLabel
+      ? `<span class="wx-quota-video-tag ${vInfo.tone}" title="${escapeHtml(vInfo.tooltip)}">${escapeHtml(vInfo.sidebarCompactLabel)}</span>`
       : "";
   if (!summary) {
     if (!vInfo || (!vInfo.cooling && vInfo.count24h === 0 && vInfo.observedCap === null)) {
@@ -5111,7 +5074,6 @@ async function openSpecialThanksModal(force = false): Promise<void> {
 }
 
 const WELFARE_SEEN_LOTTERY_KEY = "maam_welfare_seen_lottery_v1";
-const seenSponsorImpressions = new Set<string>();
 
 let topbarRefreshing = false;
 
@@ -5340,26 +5302,6 @@ async function openAnnouncementsModal(): Promise<void> {
   if (!PROMO_UI_ENABLED) return;
   markAllAnnouncementsSeen();
   await setModal({ kind: "announcements", loading: false });
-}
-
-function trackSponsorImpressions(items: SponsorItem[], slot: "welfare" | "proxy_pool" | "account_proxy" | "banner" | "sidebar_card"): void {
-  const prefix =
-    slot === "proxy_pool"
-      ? "sp.pp.imp."
-      : slot === "account_proxy"
-        ? "sp.ap.imp."
-        : slot === "banner"
-          ? "sp.bn.imp."
-          : slot === "sidebar_card"
-            ? "sp.sb.imp."
-            : "sp.imp.";
-  for (const sp of items) {
-    if (!sp?.id) continue;
-    const key = `${prefix}${sp.id}`;
-    if (seenSponsorImpressions.has(key)) continue;
-    seenSponsorImpressions.add(key);
-    trackFeature(key);
-  }
 }
 
 function isSponsorInSlot(item: SponsorItem, slot: "welfare" | "proxy_pool" | "account_proxy" | "banner" | "sidebar_card"): boolean {
@@ -5958,19 +5900,6 @@ async function openSponsorVisitTarget(target: HTMLElement): Promise<void> {
             : "welfare";
   const coupon = target.dataset.sponsorCoupon ?? "";
   if (!url) return;
-  if (spId) {
-    trackFeature(
-      slot === "proxy_pool"
-        ? `sp.pp.clk.${spId}`
-        : slot === "account_proxy"
-          ? `sp.ap.clk.${spId}`
-          : slot === "banner"
-            ? `sp.bn.clk.${spId}`
-            : slot === "sidebar_card"
-              ? `sp.sb.clk.${spId}`
-              : `sp.clk.${spId}`
-    );
-  }
   if (
     coupon &&
     target instanceof HTMLButtonElement &&
@@ -5998,8 +5927,6 @@ if (typeof document !== "undefined") {
       ev.preventDefault();
       ev.stopPropagation();
       const code = copyBtn.dataset.sponsorCopy ?? "";
-      const spId = copyBtn.dataset.sponsorId ?? "";
-      if (spId) trackFeature(`sp.cpy.${spId}`);
       void copyTextWithFlash(code, copyBtn, t("已复制"));
       return;
     }
@@ -6153,12 +6080,6 @@ function bindSponsorCloseButton(
 
 function bindSponsorBannerRoot(bannerRoot: HTMLElement): void {
   const activeBanners = getVisibleBannerSponsorsForMode(currentBannerMode());
-  const curBannerId = bannerRoot.dataset.sponsorBannerId;
-  const curBannerSlot = bannerRoot.dataset.sponsorBannerSlot === "sidebar_card" ? "sidebar_card" : "banner";
-  const curBannerItem = activeBanners.find((it) => it.id === curBannerId);
-  if (curBannerItem) {
-    trackSponsorImpressions([curBannerItem], curBannerSlot);
-  }
   syncSponsorBannerRotation(activeBanners.length);
   bannerRoot.addEventListener("mouseenter", () => {
     sponsorBannerHoverPaused = true;
@@ -6212,16 +6133,6 @@ function bindSponsorBannerRoot(bannerRoot: HTMLElement): void {
 
 function bindSidebarSponsorRoot(sidebarSponsorRoot: HTMLElement): void {
   const activeSidebars = getVisibleSidebarSponsors();
-  const shownIdSet = new Set(
-    (sidebarSponsorRoot.dataset.sponsorSidebarIds ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
-  const shownItems = activeSidebars.filter((it) => shownIdSet.has(it.id));
-  if (shownItems.length > 0) {
-    trackSponsorImpressions(shownItems, "sidebar_card");
-  }
   const isDualFixed = activeSidebars.length === 2 && getSponsorSidebarLayout() === "dual";
   syncSponsorSidebarRotation(isDualFixed ? 0 : activeSidebars.length);
   sidebarSponsorRoot.addEventListener("mouseenter", () => {
@@ -6577,7 +6488,6 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
 async function openSponsorsModal(force = false): Promise<void> {
   if (!PROMO_UI_ENABLED) return;
   const initialItems = shuffleSponsorsForDisplay(getActiveWelfareSponsors());
-  trackSponsorImpressions(initialItems, "welfare");
   await setModal({
     kind: "sponsors",
     category: "all",
@@ -6593,7 +6503,6 @@ async function openSponsorsModal(force = false): Promise<void> {
         await setModal({ kind: "none" });
         return;
       }
-      trackSponsorImpressions(nextItems, "welfare");
       modal.itemOrder = nextItems.map((it) => it.id);
       modal.loading = false;
       rerenderPreservingScroll();
@@ -7141,11 +7050,6 @@ function bindInlineProxySponsorRoot(
   forceRestart = false
 ): void {
   const items = getInlineProxySponsors(slot);
-  const curId = root.dataset.inlineProxyId;
-  const curItem = items.find((it) => it.id === curId);
-  if (curItem) {
-    trackSponsorImpressions([curItem], slot);
-  }
   const st = inlineProxySponsorState[slot];
   syncInlineProxySponsorRotation(slot, items.length, forceRestart);
   root.addEventListener("mouseenter", () => {
@@ -7223,8 +7127,8 @@ function bindInlineProxySponsorRoots(): void {
   }
 }
 
-function renderAppLogoSvg(className: string): string {
-  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="${tHtml("叠号")}" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#1556E8"/><rect x="127" y="130" width="302" height="210" rx="36" fill="#65DED0"/><rect x="83" y="172" width="302" height="210" rx="36" fill="#F7FAFF"/><circle cx="234" cy="247" r="33" fill="#1556E8"/><path d="M 167 333 C 167 308 190 290 220 290 H 248 C 278 290 301 308 301 333 Q 301 342 292 342 H 176 Q 167 342 167 333 Z" fill="#1556E8"/></svg>`;
+function renderAppLogo(className: string): string {
+  return `<img class="${className}" src="/logos/app-logo.svg" alt="${tHtml("叠号")}" draggable="false" />`;
 }
 
 function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_hosted" | "webdav" {
@@ -7559,7 +7463,7 @@ function renderDesktopSplitSocialListCol(
   `;
 }
 
-function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
+function renderDesktopTopBar(state: ManagerSnapshot): string {
   const isMac = state.platform === "macos";
   const kbdText = isMac ? "⌘K" : "Ctrl K";
   const syncInd = getCloudSyncIndicator(state);
@@ -7592,10 +7496,14 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
 
   return `
     <header class="glass-topbar" data-wx-drag="1">
-      <div class="glass-topbar-left" data-wx-drag="1">
-        ${renderAppLogoSvg("glass-topbar-brand-img")}
+      <div class="glass-topbar-left">
+        ${renderAppLogo("glass-topbar-brand-img")}
         <span class="glass-topbar-title">${tHtml("叠号")}</span>
+        ${isDesktopSplitLeftVisible() && !activeExtTab?.fullWidthStage
+          ? `<button class="glass-icon-pill wx-list-toggle" data-toggle-desktop-pane="list" type="button">${ICON_PANEL_LEFT_CLOSE}</button>`
+          : ""}
         <div class="lg-topbar-nav-chips">
+          <button class="lg-topbar-chip ${desktopTab === "chats" ? "active" : ""}" data-desktop-tab="chats" type="button">${tHtml("聊天")}</button>
           <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("通讯录")}</button>
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
@@ -8058,7 +7966,7 @@ function computeMuseVideoQuotaInfo(acc: AccountRecord): MuseVideoQuotaInfo | nul
 
 function renderStageVideoPillHtml(acc: AccountRecord): string {
   const info = computeMuseVideoQuotaInfo(acc);
-  if (!info) return "";
+  if (!info || info.isIdle) return "";
   const extraClass =
     info.cooling && (info.cooldownKind === "weekly" || info.cooldownKind === "region")
       ? " cooling-weekly"
@@ -8344,9 +8252,16 @@ function renderChatMultiSelectBar(
   `;
 }
 
+function renderChatPinButton(id: string, pinned: boolean): string {
+  const label = pinned ? tHtml("取消置顶") : tHtml("置顶会话");
+  return `<button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${label}" aria-label="${label}" aria-pressed="${pinned}" type="button">${ICON_CHAT_PIN}</button>`;
+}
+
 function formatDirectLastMessagePreview(lastMsg: GroupChatMessage | undefined): string | null {
   if (!lastMsg) return null;
-  const content = (lastMsg.content ?? "").trim();
+  const content = (lastMsg.content ?? "").trim()
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/\s+/g, " ");
   const mediaCount = lastMsg.media?.length ?? 0;
   if (lastMsg.role === "user") {
     if (content) return t("我: {0}", content);
@@ -8391,8 +8306,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     pinned: boolean;
     active: boolean;
     orderRank: number;
-    timeMs: number;
-    activityMs: number;
+    createdAtMs: number;
+    lastSentMs: number;
     html: string;
   };
 
@@ -8416,7 +8331,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       continue;
     }
     const lastMsg = g.messages[g.messages.length - 1];
-    const latestGroupTs = latestMessageTimestamp(g.messages);
+    const { latestMs: latestGroupTs, lastSentMs } = chatMessageTimes(g);
     const lastTs = latestGroupTs || (lastMsg?.createdAtMs ?? g.createdAtMs);
     const rawPreview = lastMsg
       ? lastMsg.content.trim()
@@ -8430,15 +8345,14 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const id = `group:${g.id}`;
     const pinned = desktopPinnedIds.has(id);
     const unread = getUnreadCount(unreadKeyForGroup(g.id));
-    const activityMs = Math.max(latestGroupTs, chatLastTouchMs[id] ?? 0);
 
     entries.push({
       id,
       pinned,
       active,
       orderRank: 0,
-      timeMs: lastTs,
-      activityMs,
+      createdAtMs: g.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <div class="wx-chat-avatar wx-group-avatar-wrap">
@@ -8453,7 +8367,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(rawPreview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${renderChatPinButton(id, pinned)}
             </div>
           </div>
         </div>
@@ -8525,7 +8439,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const id = `acc:${acc.providerId}:${acc.uuid}`;
     const pinned = desktopPinnedIds.has(id);
     const isAlertSub = presence.state === "offline" || presence.state === "limited";
-    let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
+    let preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     if (pageErrInfo.isProxyError) {
       preview = t("代理异常：{0}", tBackend(pageErrInfo.text));
     } else if (presence.state === "offline") {
@@ -8536,8 +8450,6 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       preview = directPreview;
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
-    } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     }
     const ipRiskBadgeHtml = ipRisk
       ? `<span class="ip-risk-badge is-${ipRisk.level}" title="${escapeHtml(ipRisk.tooltip)}">${tHtml("{0}号同IP", ipRisk.count)}</span>`
@@ -8545,11 +8457,9 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const proxyWarnBadgeHtml = pageErrInfo.isProxyError
       ? `<span class="auth-status-badge proxy-warn" title="${escapeHtml(tBackend(pageErrInfo.text))}">${tHtml("代理异常")}</span>`
       : "";
-    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
-    const timeMs = latestDirectTs || acc.createdAtMs;
+    const { latestMs: latestDirectTs, lastSentMs } = chatMessageTimes(directChat);
     const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
     const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
-    const activityMs = Math.max(latestDirectTs, chatLastTouchMs[id] ?? 0);
     const selKey = proxyHealthKey(acc.providerId, acc.uuid);
     const isSelected = chatSelectedAccountKeys.has(selKey);
     visibleAccountKeys.push(selKey);
@@ -8559,16 +8469,16 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       pinned,
       active,
       orderRank: 1,
-      timeMs,
-      activityMs,
+      createdAtMs: acc.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <button class="wx-row-select-check ${isSelected ? "checked" : ""}" data-chat-select-key="${escapeHtml(selKey)}" type="button" title="${tHtml("选择账号")}" aria-label="${tHtml("选择账号")}" aria-pressed="${isSelected}"></button>
           ${(() => {
             const av = resolveAccountAvatarUrl(acc);
-            return `<div class="wx-chat-avatar ${av ? "has-photo" : ""} ${isAlertSub || pageErrInfo.isProxyError ? "warn" : ""}">
+            return `<div class="wx-chat-avatar ${accountAvatarTone(acc)} ${av ? "has-photo" : ""} ${isAlertSub || pageErrInfo.isProxyError ? "warn" : ""}">
             ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
-            <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
+            <span class="wx-micro-badge" title="${escapeHtml(localizeProviderShortName(prov))}">${renderProviderLogo(prov, "wx-micro-logo")}</span>
             ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
           </div>`;
           })()}
@@ -8577,14 +8487,14 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
               ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
+              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}" title="${escapeHtml(localizeProviderShortName(prov))}">${lightweight ? tHtml("协议") : tHtml("网页")}</span>
               ${proxyWarnBadgeHtml}${ipRiskBadgeHtml}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview ${presence.state === "limited" || pageErrInfo.isProxyError ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               <span class="wx-chat-sub-ops">
-                <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+                ${renderChatPinButton(id, pinned)}
                 <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>
               </span>
             </div>
@@ -8622,10 +8532,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       (ext.kind === "openai_api"
         ? ext.model || ext.baseUrl || "OpenAI API"
         : [ext.command, ...ext.args].join(" ") || t("本地 CLI"));
-    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
-    const timeMs = latestDirectTs || ext.createdAtMs;
+    const { latestMs: latestDirectTs, lastSentMs } = chatMessageTimes(directChat);
     const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
-    const activityMs = Math.max(latestDirectTs, chatLastTouchMs[id] ?? 0);
     const unread = getUnreadCount(unreadKeyForAccount(pid, ext.id));
 
     entries.push({
@@ -8633,8 +8541,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       pinned,
       active,
       orderRank: 2,
-      timeMs,
-      activityMs,
+      createdAtMs: ext.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <div class="wx-chat-avatar wx-ext-avatar${ext.avatarUrl?.trim() ? " has-photo" : ""}">
@@ -8651,7 +8559,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${renderChatPinButton(id, pinned)}
             </div>
           </div>
         </div>
@@ -8788,13 +8696,13 @@ function renderDesktopContactsTab(
         const subParts = [
           statusSub,
           poolRouteText,
-          usesNativeDirectStage(acc) ? t("⚡协议") : t("网页"),
+          usesNativeDirectStage(acc) ? t("协议") : t("网页"),
         ].filter(Boolean);
         return `
           <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${allowReorder ? `draggable="true"` : ""}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
-              return `<div class="wx-contact-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
+              return `<div class="wx-contact-avatar ${accountAvatarTone(acc)} ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
               ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
               ${renderPresencePip(presence)}
             </div>`;
@@ -9105,7 +9013,7 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
                  .map(
                    (a) => `
                  <div class="wx-contact-row" data-provider-id="${escapeHtml(a.providerId)}" data-switch-uuid="${escapeHtml(a.uuid)}">
-                   <div class="wx-contact-avatar"><span>${escapeHtml(computeAvatarText(a))}</span></div>
+                   <div class="wx-contact-avatar ${accountAvatarTone(a)}"><span>${escapeHtml(computeAvatarText(a))}</span></div>
                    <div class="wx-contact-meta">
                      <div class="wx-contact-name">${escapeHtml(a.alias)}</div>
                      <div class="wx-contact-sub">${escapeHtml(a.proxyUrl || "")}</div>
@@ -9237,12 +9145,12 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
       <div class="wx-search-bar" data-wx-drag="1">
         <div class="wx-search-box">
           <span class="wx-search-icon">${ICON_SEARCH}</span>
-          <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${placeholder}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" />
+          <input id="desktop-search-input" class="wx-search-input" type="text" placeholder="${tHtml("搜索")}" title="${escapeHtml(placeholder)}" aria-label="${escapeHtml(placeholder)}" value="${escapeHtml(desktopSearchQuery)}" autocomplete="off" />
           ${desktopSearchQuery ? `<button id="desktop-search-clear" class="wx-search-clear" title="${tHtml("清除搜索")}" type="button">×</button>` : ""}
         </div>
         ${
           desktopTab === "chats"
-            ? `<button id="desktop-account-groups-btn" class="wx-plus-btn ${selectedAccountGroupFilter !== ACCOUNT_GROUP_ALL ? "active" : ""}" data-open-account-groups="${escapeHtml(desktopGroupBtnScope)}" title="${tHtml("账号分组管理")}" aria-label="${tHtml("账号分组管理")}" type="button">${ICON_ACCOUNT_GROUP}</button><button id="desktop-chat-sort-toggle-btn" class="wx-plus-btn wx-sort-toggle-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}" type="button">${ICON_SORT}</button>`
+            ? `<button id="desktop-account-groups-btn" class="wx-plus-btn ${selectedAccountGroupFilter !== ACCOUNT_GROUP_ALL ? "active" : ""}" data-open-account-groups="${escapeHtml(desktopGroupBtnScope)}" title="${tHtml("账号分组管理")}" aria-label="${tHtml("账号分组管理")}" type="button">${ICON_ACCOUNT_GROUP}</button><button id="desktop-chat-sort-toggle-btn" class="wx-plus-btn wx-sort-toggle-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" title="${desktopChatSortMode === "recent" ? tHtml("当前：最近发送优先（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为最近发送优先）")}" aria-label="${tHtml("消息列表排序")}" type="button">${ICON_SORT}</button>`
             : ""
         }
         <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${escapeHtml(plusTitle)}" type="button">${ICON_PLUS}</button>
@@ -9692,7 +9600,7 @@ function renderDesktopStageArea(
     const modeHtml = supportsLightweight
       ? `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
-          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话")}" type="button">${tHtml("⚡ 协议")}</button>
+          <button class="wx-mode-opt" data-provider-id="${escapeHtml(activeAcc.providerId)}" data-toggle-lightweight-uuid="${escapeHtml(activeAcc.uuid)}" data-lightweight-enabled="0" title="${tHtml("切换到轻量原生协议对话")}" type="button">${tHtml("协议")}</button>
           <span class="wx-mode-opt active">${tHtml("网页")}</span>
         </div>
       `
@@ -10699,6 +10607,13 @@ function renderCategoryIcon(
   return `<span class="group-provider-tag">${escapeHtml(initial)}</span>`;
 }
 
+// Keep the fallback color stable when chats are filtered or reordered.
+function accountAvatarTone(acc: AccountRecord): string {
+  let hash = 0;
+  for (const ch of acc.uuid) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) >>> 0;
+  return `avatar-tone-${hash % 6}`;
+}
+
 function computeAvatarText(acc: AccountRecord): string {
   if (acc.autoAlias) {
     return "@";
@@ -11624,7 +11539,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
 }
 
 let lastModalTriggerRect: DOMRect | null = null;
-let closingCurrentModal = false;
+let closingModal: ModalMode | null = null;
 if (typeof document !== "undefined") {
   document.addEventListener(
     "pointerdown",
@@ -11648,23 +11563,24 @@ async function closeCurrentModal(): Promise<void> {
     }
     return;
   }
-  if (closingCurrentModal) return;
-  closingCurrentModal = true;
+  const closing = modal;
+  if (closing.kind === "none" || closingModal === closing) return;
+  closingModal = closing;
   try {
     const prev = modalReturnStack.pop();
     if (prev) {
       await setModal(prev, { preserveReturnStack: true });
       return;
     }
-    if (snapshot && !isMobilePlatform(snapshot.platform)) {
+    if (snapshot && snapshot.platform !== "macos" && !isMobilePlatform(snapshot.platform)) {
       const card = document.querySelector<HTMLElement>(".wx-desktop > .inline-modal .modal-card");
       if (card) {
         await animateModalMorphClose(card, lastModalTriggerRect);
       }
     }
-    await setModal({ kind: "none" });
+    if (modal === closing) await setModal({ kind: "none" });
   } finally {
-    closingCurrentModal = false;
+    if (closingModal === closing) closingModal = null;
   }
 }
 
@@ -11823,7 +11739,8 @@ async function setModal(
         void applyFrontendUiZoom(savedZoom, false);
       }
     }
-    shouldAnimateModal = isActive;
+    // Don't gate first paint or interaction on a JS-driven backdrop animation in WKWebView.
+    shouldAnimateModal = isActive && snapshot?.platform !== "macos";
     modalOverlayScrollTop = 0;
     groupMemberPickerScrollTop = 0;
     modalCardScrollTop = 0;
@@ -11861,7 +11778,7 @@ async function setModal(
       snapshot = { ...snapshot, modalActive: false };
     }
     render();
-    if (isDesktopEnv) {
+    if (isDesktopEnv && snapshot?.platform !== "macos") {
       await waitNextFramePainted();
       if (seq !== desktopOverlaySyncSeq || computeDesktopOverlayShouldHide()) {
         return;
@@ -11869,13 +11786,12 @@ async function setModal(
     }
     suppressStateChangedRenderDuringSetModal = true;
     try {
-      await invoke<void>("set_modal_active", { active: false });
+      // A missing native acknowledgement must not leave later dialogs unclosable.
+      await withBootTimeout(invoke<void>("set_modal_active", { active: false }), 1200, "set_modal_active");
     } catch (err) {
       if (seq === desktopOverlaySyncSeq) {
         lastSyncedDesktopOverlayActive = true;
-      }
-      if (snapshot) {
-        snapshot = { ...snapshot, notice: String(err) };
+        if (snapshot) snapshot = { ...snapshot, notice: String(err) };
       }
     } finally {
       suppressStateChangedRenderDuringSetModal = false;
@@ -11897,7 +11813,7 @@ async function setModal(
     }
   } else if (next.kind === "group-knowledge") {
     document.querySelector<HTMLTextAreaElement>("#modal-group-context-input")?.focus();
-  } else if (next.kind === "settings" && snapshot?.platform !== "windows") {
+  } else if (next.kind === "settings" && snapshot?.platform !== "windows" && snapshot?.platform !== "macos") {
     document.querySelector<HTMLInputElement>("#modal-shortcut-input")?.focus();
   } else if (next.kind === "remove" || next.kind === "delete-group") {
     document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.focus();
@@ -13463,7 +13379,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ? requestedTab
       : "general";
 
-    const generalTabHtml = `
+    const generalTabHtml = activeTab !== "general" ? "" : `
       <label class="setting-row" for="modal-language-select">
         <span class="setting-label">${tHtml("界面语言")}</span>
         <select id="modal-language-select" class="modal-input setting-select">
@@ -13475,11 +13391,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="appearance-row-head">
           <div>
             <div class="appearance-title">${tHtml("消息列表排序")}</div>
-            <div class="appearance-sub">${desktopChatSortMode === "recent" ? tHtml("有新消息自动跳到最上方；置顶会话始终优先") : isMobile ? tHtml("保持手动长按拖动排定的顺序，不随新消息跳动；置顶会话始终优先") : tHtml("保持手动拖拽排定的顺序，不随新消息跳动；置顶会话始终优先")}</div>
+            <div class="appearance-sub">${desktopChatSortMode === "recent" ? tHtml("发送消息后，会话移到置顶会话下方。打开会话或收到回复不会改变顺序。") : isMobile ? tHtml("保持手动长按拖动排定的顺序，不随新消息跳动；置顶会话始终优先") : tHtml("保持手动拖拽排定的顺序，不随新消息跳动；置顶会话始终优先")}</div>
           </div>
           <div class="appearance-seg" role="group">
             <button class="appearance-seg-btn ${desktopChatSortMode === "manual" ? "active" : ""}" data-chat-sort-mode="manual" type="button">${tHtml("固定顺序")}</button>
-            <button class="appearance-seg-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-mode="recent" type="button">${tHtml("新消息置前")}</button>
+            <button class="appearance-seg-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-mode="recent" type="button">${tHtml("最近发送优先")}</button>
           </div>
         </div>
       </div>
@@ -13493,7 +13409,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <label class="setting-row" for="modal-translation-engine">
           <span class="setting-label">${tHtml("翻译引擎")}</span>
           <select id="modal-translation-engine" class="modal-input setting-select" ${saving ? "disabled" : ""}>
-            <option value="free" ${modal.translationEngine === "free" ? "selected" : ""}>${tHtml("免费翻译（免配置）")}</option>
+            <option value="free" ${modal.translationEngine === "free" ? "selected" : ""}>${tHtml("关闭公共翻译")}</option>
             <option value="muse_side_chat" ${modal.translationEngine === "muse_side_chat" ? "selected" : ""}>${tHtml("AI 助手协议翻译（支持全部 Agent 账号）")}</option>
             <option value="brain" ${modal.translationEngine === "brain" ? "selected" : ""}>${tHtml("本机内置大脑 / API")}</option>
           </select>
@@ -13612,7 +13528,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ` : ""}
     `;
 
-    const automationTabHtml = `
+    const automationTabHtml = activeTab !== "automation" ? "" : `
       <label class="setting-row" for="modal-auto-approve-checkbox">
         <span class="setting-label">${isMobile ? t("自动审批权限请求（协议模式）") : t("自动审批权限请求（前台与后台保活账号）")}</span>
         <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -13766,7 +13682,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ` : ""}
     `;
 
-    const notificationsTabHtml = `
+    const notificationsTabHtml = activeTab !== "notifications" ? "" : `
       <div class="setting-field">
         <div class="setting-field-head">
           <span class="modal-desc">${tHtml("消息提醒与提示音（协议直聊 / 群聊回复）")}</span>
@@ -13826,7 +13742,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
 
-    const integrationsTabHtml = !isMobile
+    const integrationsTabHtml = activeTab === "integrations" && !isMobile
       ? `
       <div class="setting-field bridge-settings-card">
         <div class="setting-field-head">
@@ -13894,14 +13810,16 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       `
       : "";
 
-    const networkTabHtml = `
+    const networkTabHtml = activeTab !== "network" ? "" : `
+      ${privacyPanel(state.platform === "macos")}
       ${supportsProxy ? `
       <div class="setting-field">
         <div class="setting-field-head">
           <span class="modal-desc">${tHtml("多账号独立代理池（路由器模式）")}</span>
+          <button id="privacy-test-proxies" class="btn mini-test-btn" type="button">手动检测代理</button>
           <button id="settings-open-proxy-pool-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("管理代理池 ({0})", (state.proxyPools ?? []).length)}</button>
         </div>
-        <div class="modal-hint">${tHtml("也可在账号列表顶部工具栏直接点击「代理池」，支持 HTTP / SOCKS5（含账密）与故障自动切换。")}</div>
+        <div class="modal-hint">${tHtml("只在手动操作时检测代理。测速会联系测试站点，查 IP 使用 Cloudflare，单独查询纯净度会向外部服务提供出口 IP。")}</div>
       </div>
       ` : ""}
       ${!isMobile ? `
@@ -13918,13 +13836,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       ` : ""}
       <div class="setting-field">
         <div class="setting-field-head">
-          <span class="modal-desc">${tHtml("一键收集并上报脱敏日志")}</span>
+          <span class="modal-desc">${tHtml("本地诊断日志")}</span>
         </div>
         <div class="modal-hint" style="margin-bottom:6px;">${tHtml("遇到闪退、掉线或报错时可手动收集运行日志；已自动剥离 Cookie、Token、密钥、邮箱、手机号与本机用户名，决不会自动上传。")}</div>
         <input id="modal-diag-summary-input" class="modal-input" maxlength="300" placeholder="${tHtml("补充遇到的问题简述（选填，例如：macOS 切号闪退 / 群聊报 TLS 错误）")}" value="${escapeHtml(modal.diagSummary)}" ${saving || modal.diagBusy ? "disabled" : ""} />
         <div class="preset-chips" style="margin-top:8px;">
           <button id="modal-diag-preview-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${modal.diagBusy ? tHtml("生成中...") : tHtml("预览脱敏日志")}</button>
-          ${state.officialServerUrl?.trim() ? `<button id="modal-diag-submit-btn" class="btn primary mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("一键上报日志")}</button>` : ""}
           <button id="modal-diag-export-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("导出本地日志")}</button>
         </div>
         ${modal.diagError ? `<div class="update-error-box" style="margin-top:8px;" role="alert">${escapeHtml(tBackend(modal.diagError))}</div>` : ""}
@@ -13950,26 +13867,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             : ""
         }
       </div>
-      ${state.officialServerUrl?.trim() ? `
-      <details class="setting-field" style="padding-top:6px;">
-        <summary style="cursor:pointer; font-size:12px; color:var(--text-muted); user-select:none; list-style:none;">${tHtml("隐私与统计选项")}</summary>
-        <div style="margin-top:8px;">
-          <label class="setting-row" for="modal-telemetry-enabled-checkbox">
-            <span class="setting-label">${tHtml("可选使用统计（默认开启，可随时关闭，帮助改进常用功能与稳定性）")}</span>
-            <input id="modal-telemetry-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.telemetryEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
-          </label>
-          <div class="modal-hint">${tHtml("默认开启。仅上报版本号、平台与功能使用计数，使用临时匿名标识且不携带云账号 Token；不包含账号、Cookie、聊天记录、提示词或代理地址，取消勾选后立即停止。")}</div>
-        </div>
-      </details>
-      ` : ""}
     `;
 
-    const appearanceTabHtml = `
+    const appearanceTabHtml = activeTab !== "appearance" ? "" : `
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
             <div class="appearance-title">${tHtml("主题模式")}</div>
-            <div class="appearance-sub">${tHtml("全局浅色 / 深色毛玻璃画布")}</div>
+            <div class="appearance-sub">${tHtml("选择浅色、深色或跟随系统")}</div>
           </div>
           <div class="appearance-seg" role="group">
             ${(["light", "dark", "system"] as const)
@@ -13984,7 +13889,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="appearance-section">
         <div>
           <div class="appearance-title">${tHtml("强调色")}</div>
-          <div class="appearance-sub">${tHtml("仅作用于按钮、气泡与选中状态，不改变背景画布")}</div>
+          <div class="appearance-sub">${tHtml("用于按钮、消息气泡和选中项")}</div>
         </div>
         <div class="appearance-swatches">
           ${ACCENT_PRESETS.map(
@@ -14104,7 +14009,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("本页外观与毛玻璃选项即时生效并自动保存在本地；其余分页设置请点击右下角「保存」。")}</div>
     `;
 
-    const availableBroadcastChannels = BROADCAST_PROTOCOL_PROVIDERS.map((pid) => ({
+    const availableBroadcastChannels = activeTab !== "broadcast" ? [] : BROADCAST_PROTOCOL_PROVIDERS.map((pid) => ({
       providerId: pid,
       label: getBrainProviderShortLabel(pid, state),
       accounts: state.accounts.filter((a) => a.providerId === pid && a.authState === "authenticated"),
@@ -14133,7 +14038,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       broadcastTargets.length > 6 ? t(" 等 {0} 个", String(broadcastTargets.length)) : "";
     const defaultBroadcastPrompt = getDefaultBroadcastPrompt();
     const broadcastPromptIsDefault = modal.broadcastPrompt === defaultBroadcastPrompt;
-    const broadcastTabHtml = `
+    const broadcastTabHtml = activeTab !== "broadcast" ? "" : `
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
@@ -14209,7 +14114,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const macPermsHtml =
-      !isMobile && state.platform === "macos"
+      activeTab === "computer" && !isMobile && state.platform === "macos"
         ? `
           <div class="cu-perms-row">
             <span class="cu-perm-pill ${modal.cuPerms?.screenRecording ? "ok" : "warn"}">${tHtml("屏幕录制")}: ${modal.cuPerms ? (modal.cuPerms.screenRecording ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
@@ -14222,7 +14127,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         : "";
 
     const remoteAllowed = Boolean(snapshot?.remoteControlSyncAllowed);
-    const computerTabHtml = `
+    const computerTabHtml = activeTab !== "computer" ? "" : `
       <label class="modal-check-row">
         <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
         <span>${tHtml("允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
@@ -14236,6 +14141,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           : `<div class="modal-desc">${tHtml("当前同步服务暂不支持跨设备远程控制电脑；支持账号、Cookie、代理池、笔记与聊天记录同步。")}</div>`
       }
       ${macPermsHtml}
+      ${museFolderSettings(state)}
       ${
         !isMobile
           ? `<div class="cu-perms-row">
@@ -14287,7 +14193,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const sModal = modal;
     const localMcpSt = sModal.localMcpStatus;
     const mcpServers = state.settings.mcpServers ?? [];
-    const mcpListHtml =
+    const mcpListHtml = activeTab !== "mcp" ? "" :
       mcpServers.length === 0
         ? `<div class="group-picker-empty">${tHtml("暂未接入外部 MCP 工具，可点击下方预设或手动添加。")}</div>`
         : mcpServers
@@ -14325,7 +14231,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             })
             .join("");
 
-    const mcpTabHtml = `
+    const mcpTabHtml = activeTab !== "mcp" ? "" : `
       <div class="mcp-section-box">
         <div class="mcp-section-head">
           <span class="mcp-section-title">${tHtml("本地 MCP Server（开放叠号能力给 Claude Code / Codex）")}</span>
@@ -14412,14 +14318,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? gwApiKey
         : `${gwApiKey.slice(0, 10)}••••••${gwApiKey.slice(-4)}`
       : t("保存后自动生成");
-    const gwEligibleAccounts = state.accounts
+    const gwEligibleAccounts = activeTab !== "gateway" ? [] : state.accounts
       .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState !== "logged_out")
       .sort((a, b) => a.alias.localeCompare(b.alias));
     const gwAccountMap = new Map(
-      state.accounts.map((a) => [makeBrainKeyForAccount(a.providerId, a.uuid), a])
+      (activeTab === "gateway" ? state.accounts : []).map((a) => [makeBrainKeyForAccount(a.providerId, a.uuid), a])
     );
 
-    const gwPoolsListHtml =
+    const gwPoolsListHtml = activeTab !== "gateway" ? "" :
       gwPools.length === 0
         ? `<div class="group-picker-empty">${tHtml("暂未创建网关账号池，可在下方勾选已登录协议账号组建并发/容灾池。")}</div>`
         : gwPools
@@ -14470,7 +14376,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             })
             .join("");
 
-    const gatewayTabHtml = `
+    const gatewayTabHtml = activeTab !== "gateway" ? "" : `
       <div class="mcp-section-box">
         <div class="mcp-section-head">
           <span class="mcp-section-title">${tHtml("本地 OpenAI 兼容网关（仅暴露已登录协议账号，Muse 走旁聊）")}</span>
@@ -17225,7 +17131,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
           <div class="modal-card account-modal-card">
             <div class="account-modal-head">
-              ${renderAppLogoSvg("account-modal-logo")}
+              ${renderAppLogo("account-modal-logo")}
               <div class="account-modal-head-meta">
                 <div class="modal-title">${tHtml(isReset ? "重置登录密码" : isReg ? "注册叠号账号" : "登录叠号账号")}</div>
                 <div class="modal-desc">${tHtml(shouldShowProAccountUi(state) ? "四端通用账号，用于多端云同步、远程控制与 Pro 会员权益漫游" : "四端通用账号，用于多端云同步、远程控制与登录设备管理")}</div>
@@ -18087,8 +17993,8 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     id: string;
     pinned: boolean;
     orderRank: number;
-    timeMs: number;
-    activityMs: number;
+    createdAtMs: number;
+    lastSentMs: number;
     html: string;
   };
   const entries: ImEntry[] = [];
@@ -18117,7 +18023,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       (m) => m.status === "queued" || m.status === "sending" || m.status === "streaming"
     );
     const lastMsg = g.messages[g.messages.length - 1];
-    const latestGroupTs = latestMessageTimestamp(g.messages);
+    const { latestMs: latestGroupTs, lastSentMs } = chatMessageTimes(g);
     const lastSenderName = lastMsg ? resolveGroupMessageSenderName(state, lastMsg) : "";
     const preview = lastMsg
       ? lastMsg.status === "needs_auth"
@@ -18136,14 +18042,13 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     const unread = getUnreadCount(unreadKeyForGroup(g.id));
     const id = `group:${g.id}`;
     const pinned = desktopPinnedIds.has(id);
-    const activityMs = Math.max(latestGroupTs, chatLastTouchMs[id] ?? 0);
 
     entries.push({
       id,
       pinned,
       orderRank: 0,
-      timeMs: latestGroupTs || g.createdAtMs,
-      activityMs,
+      createdAtMs: g.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
           <div class="wx-chat-avatar wx-group-avatar-wrap">
@@ -18159,7 +18064,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview ${hasNeedsAuth ? "warn" : ""}">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${renderChatPinButton(id, pinned)}
             </div>
           </div>
           ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
@@ -18198,7 +18103,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     const pageError = findAccountPageError(state, acc);
     const isAlertSub = presence.state === "offline" || presence.state === "limited";
     const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
-    let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
+    let preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     if (presence.state === "offline") {
       preview = pageError ? tBackend(pageError) : t("登录态失效，请重登");
     } else if (presence.state === "limited" && !directPreview) {
@@ -18207,16 +18112,13 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       preview = directPreview;
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
-    } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     }
 
-    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
+    const { latestMs: latestDirectTs, lastSentMs } = chatMessageTimes(directChat);
     const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
     const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
     const id = `acc:${acc.providerId}:${acc.uuid}`;
     const pinned = desktopPinnedIds.has(id);
-    const activityMs = Math.max(latestDirectTs, chatLastTouchMs[id] ?? 0);
     const selKey = proxyHealthKey(acc.providerId, acc.uuid);
     const isSelected = chatSelectedAccountKeys.has(selKey);
     visibleAccountKeys.push(selKey);
@@ -18225,16 +18127,16 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       id,
       pinned,
       orderRank: 1,
-      timeMs: latestDirectTs || acc.createdAtMs,
-      activityMs,
+      createdAtMs: acc.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
           <button class="wx-row-select-check ${isSelected ? "checked" : ""}" data-chat-select-key="${escapeHtml(selKey)}" type="button" title="${tHtml("选择账号")}" aria-label="${tHtml("选择账号")}" aria-pressed="${isSelected}"></button>
           ${(() => {
             const av = resolveAccountAvatarUrl(acc);
-            return `<div class="wx-chat-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
+            return `<div class="wx-chat-avatar ${accountAvatarTone(acc)} ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
             ${av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`}
-            <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
+            <span class="wx-micro-badge" title="${escapeHtml(localizeProviderShortName(prov))}">${renderProviderLogo(prov, "wx-micro-logo")}</span>
             ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
           </div>`;
           })()}
@@ -18243,13 +18145,13 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
               ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
+              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}" title="${escapeHtml(localizeProviderShortName(prov))}">${lightweight ? tHtml("协议") : tHtml("网页")}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               <span class="wx-chat-sub-ops">
-                <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+                ${renderChatPinButton(id, pinned)}
                 ${
                   presence.state === "offline"
                     ? `<button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>`
@@ -18287,23 +18189,18 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       (ext.kind === "openai_api"
         ? ext.model || ext.baseUrl || "OpenAI API"
         : `${ext.command} ${ext.args.join(" ")}`.trim() || t("本地 CLI"));
-    const latestDirectTs = latestMessageTimestamp(directChat?.messages);
+    const { latestMs: latestDirectTs, lastSentMs } = chatMessageTimes(directChat);
     const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
     const id = `ext:${ext.id}`;
     const legacyId = `ext:${pid}:${ext.id}`;
     const pinned = desktopPinnedIds.has(id) || desktopPinnedIds.has(legacyId);
-    const activityMs = Math.max(
-      latestDirectTs,
-      chatLastTouchMs[id] ?? 0,
-      chatLastTouchMs[legacyId] ?? 0
-    );
 
     entries.push({
       id,
       pinned,
       orderRank: 2,
-      timeMs: latestDirectTs || ext.createdAtMs,
-      activityMs,
+      createdAtMs: ext.createdAtMs,
+      lastSentMs,
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${pinned ? "pinned" : ""}" data-mobile-ext-chat-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
           <div class="wx-chat-avatar wx-ext-avatar${ext.avatarUrl?.trim() ? " has-photo" : ""}">
@@ -18319,7 +18216,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${renderChatPinButton(id, pinned)}
             </div>
           </div>
           ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
@@ -18409,7 +18306,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
         ${renderAnnouncementsTopbarBtn(true)}
         <button id="mobile-chat-multiselect-btn" class="ghost-icon-btn ${chatMultiSelectMode ? "active" : ""}" type="button" title="${tHtml("多选管理")}" aria-label="${tHtml("多选管理")}">${ICON_MULTI_SELECT}</button>
         <button id="mobile-account-groups-btn" class="ghost-icon-btn ${effectiveGroupFilter !== ACCOUNT_GROUP_ALL ? "active" : ""}" data-open-account-groups="${escapeHtml(effectiveFilter)}" type="button" title="${tHtml("账号分组管理")}" aria-label="${tHtml("账号分组管理")}">${ICON_ACCOUNT_GROUP}</button>
-        <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
+        <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：最近发送优先（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为最近发送优先）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
@@ -18724,7 +18621,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           if (!loggedIn) {
             return `
               <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
-                ${renderAppLogoSvg("me-profile-logo")}
+                ${renderAppLogo("me-profile-logo")}
                 <div class="me-profile-meta">
                   <div class="me-profile-name">${tHtml("登录 / 注册叠号账号")}</div>
                   <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
@@ -18990,10 +18887,19 @@ type DirectShellConfig = {
   logoutBtnHtml?: string;
 };
 
-async function copyTextWithFlash(text: string, btn: HTMLElement | null, doneLabel = t("已复制")): Promise<void> {
+async function copyPrivateText(text: string): Promise<void> {
+  if (snapshot?.platform === "macos") {
+    await invoke<void>("copy_private_text", {text});
+    return;
+  }
+  await navigator.clipboard.writeText(text);
+}
+
+async function copyTextWithFlash(text: string, btn: HTMLElement | null, doneLabel = t("已复制"), sensitive = false): Promise<void> {
   if (!text) return;
   try {
-    await navigator.clipboard.writeText(text);
+    if (sensitive) await copyPrivateText(text);
+    else await navigator.clipboard.writeText(text);
     if (btn) {
       const prev = btn.textContent;
       btn.textContent = doneLabel;
@@ -19414,6 +19320,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
     allMessages.length === 0
       ? `
         <div class="group-empty-chat">
+          <span class="chat-empty-icon" aria-hidden="true">${ICON_CHAT_BUBBLE}</span>
           <div class="group-empty-title">${escapeHtml(cfg.emptyTitle)}</div>
           <div class="group-empty-desc">${escapeHtml(cfg.emptyDesc)}</div>
         </div>
@@ -19518,7 +19425,6 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
                 ? `<button class="mini-link-btn" data-copy-direct-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("复制")}</button><button class="mini-link-btn" data-save-note-direct-id="${escapeHtml(msg.id)}" type="button">${tHtml("存笔记")}</button>`
                 : "";
               const metaParts = [
-                !isMobile ? `<span class="group-msg-name">${escapeHtml(cfg.displayName)}</span>` : "",
                 statusPill,
                 cancelBtnHtml,
               ]
@@ -19553,9 +19459,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   const attachTitle = isMobile
     ? t("附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）")
     : t("附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）");
-  const inputPlaceholder = isMobile
-    ? t("给 {0} 发消息…", cfg.displayName)
-    : t("给 {0} 发消息（支持图片/文件拖入或粘贴，Enter 发送，Shift+Enter 换行）", cfg.displayName);
+  const inputPlaceholder = t("给 {0} 发消息…", cfg.displayName);
 
   const isPluginAgentStage = Boolean(cfg.isPluginAgentMode);
   const archivedTopics: DirectChatTopic[] = (directChat?.archivedTopics ?? []).filter(
@@ -19622,7 +19526,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       : `
       <div class="group-chat-header cue-direct-header wx-mob-chat-header">
         <div class="cue-direct-identity wx-mob-direct-ident">
-          ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回")}">←</button>` : ""}
+          ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回")}">${ICON_CHEVRON_DOWN}</button>` : ""}
           ${cfg.presenceDotHtml ?? ""}
           <div class="cue-direct-title-col">
             <div class="cue-direct-title-row">
@@ -19634,8 +19538,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
           <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
-          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
-          ${isPluginAgentStage ? "" : `<button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>`}
+          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("话题({0})", archivedTopics.length)}" aria-label="${tHtml("话题({0})", archivedTopics.length)}">${ICON_HISTORY}</button>${topicsPopoverHtml}</div>` : ""}
+          ${isPluginAgentStage ? "" : `<button id="cue-direct-new-topic-btn" class="wx-hdr-btn icon-only" type="button" title="${tHtml("新对话")}" aria-label="${tHtml("新对话")}" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${ICON_EDIT}</button>`}
           ${cfg.extraHeaderActionsHtml}
           ${cfg.logoutBtnHtml ?? ""}
           ${cfg.isModal && !isMobile ? `<button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button>` : ""}
@@ -19664,10 +19568,13 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         <input id="direct-file-input" type="file" multiple hidden />
         <div id="direct-slash-menu" class="group-mention-menu slash-menu" hidden></div>
         <div class="group-input-row">
-          <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>+</button>
-          <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("管理 / 插入 Prompt 模板（输入 / 也可呼出）")}">${ICON_TEMPLATE}</button>
-          <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
-          ${!isMobile ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="direct" type="button" title="${tHtml("让当前 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
+          <div class="composer-tools">
+            <button id="direct-attach-btn" class="btn direct-attach-btn" type="button" title="${escapeHtml(attachTitle)}" ${cueDirectSending ? "disabled" : ""}>${ICON_ATTACHMENT}</button>
+            ${cfg.providerId === "muse" && state.platform === "macos" ? museFolderButton(cfg.uuid) : ""}
+            <button id="direct-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("管理 / 插入 Prompt 模板（输入 / 也可呼出）")}">${ICON_TEMPLATE}</button>
+            <button id="direct-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
+            ${!isMobile ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="direct" type="button" title="${tHtml("让当前 AI 生成可导入创意工作台的工作流")}">${ICON_WORKFLOW}</button>` : ""}
+          </div>
           <div class="composer-input-box">
             ${attachTrayHtml}
             <textarea
@@ -19675,8 +19582,10 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
               class="group-chat-input"
               rows="1"
               placeholder="${escapeHtml(inputPlaceholder)}"
+              aria-label="${escapeHtml(inputPlaceholder)}"
             >${escapeHtml(draftVal)}</textarea>
           </div>
+          ${!isMobile ? `<span class="composer-key-hint">${tHtml("Enter 发送，Shift+Enter 换行")}</span>` : ""}
           ${
             hasBusyMsg
               ? `<button id="cue-direct-stop-btn" class="btn danger-outline group-send-btn" type="button" data-stop-msg-id="${escapeHtml(allMessages.slice().reverse().find((m) => m.status === "sending" || m.status === "streaming" || m.status === "queued")?.id ?? "")}">${tHtml("停止")}</button>`
@@ -19871,7 +19780,7 @@ function renderNativeDirectStageCard(
       cueQuotaLabel
         ? `<span class="cue-sub-pill" title="${escapeHtml(cueQuotaTitle)}">${escapeHtml(cueQuotaLabel)}</span>`
         : "",
-      effectiveProxy ? `<span>${tHtml("代理：{0}", escapeHtml(effectiveProxy))}</span>` : "",
+      effectiveProxy ? `<span>${tHtml("独立代理")}</span>` : "",
     ]
       .filter(Boolean)
       .join("");
@@ -19898,10 +19807,10 @@ function renderNativeDirectStageCard(
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
     const modeSegHtml = !canSwitchWebView
-      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", localizeProviderShortName(provider))}">${tHtml("⚡ 原生协议")}</span>`
+      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", localizeProviderShortName(provider))}">${tHtml("原生协议")}</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
-          <span class="wx-mode-opt active">${tHtml("⚡ 协议")}</span>
+          <span class="wx-mode-opt active">${tHtml("协议")}</span>
           <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("切换为网页隔离模式")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("网页")}</button>
         </div>
       `;
@@ -20049,7 +19958,7 @@ function renderNativeDirectStageCard(
                 : "",
       emptyTitle: isPureNative
         ? t("{0} 原生单聊已就绪", localizeProviderShortName(provider))
-        : t("{0} 原生轻量单聊已就绪", localizeProviderShortName(provider)),
+        : localizeAccountAlias(acc.alias),
       emptyDesc: isCue
         ? t("直接发送消息即可与当前账号一对一对话，支持流式协议回复；也可切到左侧「群聊」多模型协同。")
         : isXiaodou
@@ -20060,7 +19969,7 @@ function renderNativeDirectStageCard(
               ? t("已接入 Gemini 原生协议（无内置 WebView 避免封控），支持流式对话、附件上传、多图生成与群聊协同。")
               : isPluginProto
                 ? t("已接入 {0} 插件原生协议通道，支持实时流式单聊与多 AI 群聊协作；如需打开网页端，可点击顶栏指纹浏览器或模式切换。", localizeProviderShortName(provider))
-                : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
+                : t("发送消息开始对话，需要使用网页功能时可切换到「网页」。"),
       isModal,
       canSwitchWebView,
       isPluginAgentMode: Boolean(
@@ -22111,7 +22020,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     <div class="group-chat-header wx-mob-group-header">
       <div class="wx-mob-group-top-row">
         <div class="wx-mob-group-left">
-          <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">←</button>
+          <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">${ICON_CHEVRON_DOWN}</button>
           <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
@@ -22383,10 +22292,12 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
           <input id="group-file-input" type="file" multiple hidden />
           <div class="group-input-row">
-            <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml(isMobilePlatform(state.platform) ? "附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）" : "附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>+</button>
-            <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
-            <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
-            ${!isMobilePlatform(state.platform) ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="group" type="button" title="${tHtml("让群内 AI 生成可导入创意工作台的工作流")}">✨</button>` : ""}
+            <div class="composer-tools">
+              <button id="group-attach-btn" class="btn direct-attach-btn" type="button" title="${tHtml(isMobilePlatform(state.platform) ? "附加图片或文件（单次最多 6 个，单文件 ≤ 50MB）" : "附加图片或文件（≤ 50MB 直接上传，> 50MB 自动按本地路径引用；最多 6 个）")}" ${groupSending ? "disabled" : ""}>${ICON_ATTACHMENT}</button>
+              <button id="group-template-btn" class="btn direct-attach-btn" type="button" title="${tHtml("Prompt 快捷指令模板（输入 / 呼出）")}">${ICON_TEMPLATE}</button>
+              <button id="group-note-btn" class="btn direct-attach-btn" type="button" title="${tHtml("从笔记本引用内容")}">${ICON_NOTEBOOK_SM}</button>
+              ${!isMobilePlatform(state.platform) ? `<button class="btn direct-attach-btn" data-insert-workflow-prompt="group" type="button" title="${tHtml("让群内 AI 生成可导入创意工作台的工作流")}">${ICON_WORKFLOW}</button>` : ""}
+            </div>
             <div class="composer-input-box">
               ${
                 activeQuoteMsg
@@ -22401,9 +22312,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 id="group-chat-input"
                 class="group-chat-input"
                 rows="1"
-                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@ 点名…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
+                placeholder="${tHtml("输入消息，@ 点名，/ 调出模板…")}"
               >${escapeHtml(draftVal)}</textarea>
             </div>
+            ${!isMobilePlatform(state.platform) ? `<span class="composer-key-hint">${tHtml("Enter 发送，Shift+Enter 换行")}</span>` : ""}
             <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
           </div>
         </div>
@@ -22592,11 +22504,6 @@ function render(): void {
     if (showMobileGroupStage) {
       root.innerHTML = `
         <div class="mobile-shell wx-mobile">
-          <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
-            <div class="lg-blob lg-blob-1"></div>
-            <div class="lg-blob lg-blob-2"></div>
-            <div class="lg-blob lg-blob-3"></div>
-          </div>
           ${renderGroupRightStage(snapshot)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
@@ -22612,11 +22519,6 @@ function render(): void {
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
-          <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
-            <div class="lg-blob lg-blob-1"></div>
-            <div class="lg-blob lg-blob-2"></div>
-            <div class="lg-blob lg-blob-3"></div>
-          </div>
           <div class="mobile-im-body">${mobileBodyHtml}</div>
           <nav class="mobile-bottom-nav" data-lg-lens-axis="x" aria-label="${tHtml("主导航")}">
             <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
@@ -22652,30 +22554,12 @@ function render(): void {
       : null;
     root.innerHTML = `
       <div class="desktop-shell wx-desktop ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : snapshot.platform === "linux" ? "is-linux" : ""}">
-        <div class="lg-blobs" aria-hidden="true">
-          <div class="lg-blob lg-blob-1"></div>
-          <div class="lg-blob lg-blob-2"></div>
-          <div class="lg-blob lg-blob-3"></div>
-        </div>
         <div class="wx-top-edge-drag" data-wx-drag="1" aria-hidden="true"></div>
-        ${renderDesktopTopCapsuleBar(snapshot)}
+        ${renderDesktopTopBar(snapshot)}
         ${renderGlobalNoticeStrip("desktop")}
         ${renderSponsorBannerStrip("desktop")}
         <div class="wx-workspace-body">
           ${splitLeftVisible ? renderDesktopLeftRail(snapshot) : ""}
-          ${
-            splitLeftVisible
-              ? `<div class="wx-seam-toggle-slot is-left">
-                  ${
-                    fullWidthExtStage
-                      ? ""
-                      : `<button class="wx-seam-toggle-btn is-left ${desktopSidebarLayout.listVisible ? "active" : ""}" data-toggle-desktop-pane="list" title="${desktopSidebarLayout.listVisible ? tHtml("收起左侧列表") : tHtml("展开左侧列表")}" aria-label="${desktopSidebarLayout.listVisible ? tHtml("收起左侧列表") : tHtml("展开左侧列表")}" aria-expanded="${desktopSidebarLayout.listVisible ? "true" : "false"}" type="button">
-                           <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>
-                         </button>`
-                  }
-                </div>`
-              : ""
-          }
           ${!fullWidthExtStage && splitLeftVisible ? renderDesktopMiddleColumn(snapshot, provider) : ""}
           ${splitLeftVisible ? renderDesktopStageArea(snapshot, provider, isGroupsView) : ""}
           ${
@@ -22836,6 +22720,7 @@ function render(): void {
     }
   }
   restoreScrollPosition();
+  bindDesktopDropdowns(root);
   lastRenderedModalKind = modal.kind;
   shouldAnimateModal = false;
   if (
@@ -23569,7 +23454,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const openSyncModal = async (opts?: { preferOfficial?: boolean; preferCloudTab?: boolean }) => {
     if (modal.kind !== "none") return;
-    trackFeature("modal.sync");
     let savedRelay = "";
     try {
       savedRelay = localStorage.getItem("maam_sync_relay_url") || "";
@@ -23693,11 +23577,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       pluginsBridge.closePluginFpEmbed();
     }
     clearUnreadForTarget(unreadKeyForAccount(targetPid, uuid));
-    touchChatActivity(
-      targetPid === "api" || targetPid === "cli"
-        ? `ext:${uuid}`
-        : `acc:${targetPid}:${uuid}`
-    );
     directTopicsOpen = false;
     if (
       viewMode === "provider" &&
@@ -23938,7 +23817,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.desktopTab as DesktopTab | undefined;
       if (!next) return;
-      trackFeature(`tab.${next}`);
       changeDesktopTab(next);
       desktopRailAiPage = 0;
       desktopQuickMenuOpen = false;
@@ -24777,7 +24655,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!ext) return;
       const pid: ProviderId = ext.kind === "openai_api" ? "api" : "cli";
       clearUnreadForTarget(unreadKeyForAccount(pid, ext.id));
-      touchChatActivity(`ext:${ext.id}`);
       directTopicsOpen = false;
       cueStageError = "";
       viewMode = "provider";
@@ -25274,31 +25151,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#topbar-sponsors-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
-    trackFeature("sponsors.open");
     void openSponsorsModal(false);
   });
 
   document.querySelector("#mobile-sponsors-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
-    trackFeature("sponsors.open");
     void openSponsorsModal(false);
   });
 
   document.querySelector("#topbar-welfare-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
-    trackFeature("welfare.open");
     void openWelfareModal(undefined, false);
   });
 
   document.querySelector("#mobile-welfare-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
-    trackFeature("welfare.open");
     void openWelfareModal(undefined, false);
   });
 
   document.querySelector("#mobile-my-wins-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
-    trackFeature("welfare.wins_open");
     void openWelfareModal("wins", true);
   });
 
@@ -25321,10 +25193,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const mineSponsorRoot = document.querySelector<HTMLElement>("[data-sponsor-mine-root]");
   if (mineSponsorRoot) {
-    const activeSidebars = getVisibleSidebarSponsors();
-    if (activeSidebars.length > 0) {
-      trackSponsorImpressions(activeSidebars, "sidebar_card");
-    }
     bindSponsorCloseButton(mineSponsorRoot.querySelector<HTMLButtonElement>("[data-sponsor-mine-close]"), "sidebar");
   }
 
@@ -25364,7 +25232,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             return;
           }
           cur.itemOrder = nextItems.map((it) => it.id);
-          trackSponsorImpressions(nextItems, "welfare");
         }
       } finally {
         if (modal === cur) {
@@ -25536,7 +25403,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         rerenderPreservingScroll();
         try {
           const res = await invoke<LotteryJoinResult>("join_lottery", { roundId });
-          trackFeature("lottery.join");
           await refreshWelfareData(true, false);
           if (modal === cur) {
             cur.message = res.alreadyJoined ? t("你已报名本期抽奖") : t("报名成功，祝你好运！");
@@ -25588,7 +25454,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         rerenderPreservingScroll();
         try {
           const updated = await invoke<LotteryWinItem>("claim_lottery_win", { winId });
-          trackFeature("lottery.claim");
           const prevList = getMyWinsList();
           const nextList = prevList.some((x) => x.id === updated.id)
             ? prevList.map((x) => (x.id === updated.id ? updated : x))
@@ -25650,7 +25515,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           /^https?:\/\//i.test(nodeUrl);
         const relayCfg = snapshot?.settings.relayProxy;
         const poolName = [payload.region, win.prizeName].filter(Boolean).join(" · ").slice(0, 36) || t("中奖代理池");
-        trackFeature("lottery.import_proxy");
         await setModal({
           kind: "proxy-pool",
           poolId: null,
@@ -25849,7 +25713,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const prevActiveGroupId = state.activeGroupId;
       const hadActiveAccount = Boolean(state.activeAccount);
       clearUnreadForTarget(unreadKeyForGroup(gid));
-      touchChatActivity(`group:${gid}`);
       viewMode = "groups";
       if (isMobilePlatform(state.platform)) {
         mobileQuickMenuOpen = false;
@@ -27491,7 +27354,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       tab: resolvedTab,
       minimizeToTray: state.settings.minimizeToTray,
       preventSleep: Boolean(state.settings.preventSleep),
-      telemetryEnabled: state.settings.telemetryEnabled ?? true,
+      telemetryEnabled: false,
       diagSummary: "",
       diagPreview: null,
       diagBusy: false,
@@ -27615,84 +27478,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     requestAnimationFrame(() => {
       document.querySelector<HTMLElement>(`.settings-tabs [data-settings-tab="${resolvedTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
     });
-    if (!isMobile) {
-      invoke<BrowserBridgeStatus>("get_browser_bridge_status")
-        .then((st) => {
-          if (modal === openingModal && modal.kind === "settings") {
-            modal.bridgeStatus = st;
-            if (modal.tab === "integrations") render();
-          }
-        })
-        .catch(() => {});
-      invoke<ImChannelRuntimeStatus[]>("get_im_channel_statuses")
-        .then((list) => {
-          if (modal === openingModal && modal.kind === "settings") {
-            modal.imStatuses = list;
-            if (modal.tab === "integrations") render();
-          }
-        })
-        .catch(() => {});
-      startImStatusPolling(openingModal);
-      const initMcpEnabled = openingModal.localMcpEnabledDraft;
-      const initMcpPort = openingModal.localMcpPortDraft;
-      const initGwEnabled = openingModal.gwEnabledDraft;
-      const initGwPort = openingModal.gwPortDraft;
-      const initGwAllowLan = openingModal.gwAllowLanDraft;
-      const initGwMediaEnabled = openingModal.gwMediaEnabledDraft;
-      const initGwMinInterval = openingModal.gwMinIntervalDraft;
-      const initGwErrorCooldown = openingModal.gwErrorCooldownDraft;
-      Promise.all([
-        invoke<DesktopPermissionStatus>("check_desktop_control_permissions").catch(() => null),
-        invoke<DesktopQueueStatus>("get_desktop_queue_status").catch(() => null),
-        invoke<LocalMcpStatus>("get_local_mcp_status").catch(() => null),
-        hasProExtensions()
-          ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status").catch(() => null)
-          : Promise.resolve<LocalGatewayStatus | null>(null),
-      ])
-        .then(([perms, queueSt, mcpSt, gwSt]) => {
-          if (modal !== openingModal || modal.kind !== "settings") return;
-          if (perms) openingModal.cuPerms = perms;
-          if (queueSt) openingModal.cuQueueStatus = queueSt;
-          if (mcpSt) {
-            openingModal.localMcpStatus = mcpSt;
-            if (openingModal.localMcpEnabledDraft === initMcpEnabled) {
-              openingModal.localMcpEnabledDraft = mcpSt.enabled;
-            }
-            if (openingModal.localMcpPortDraft === initMcpPort) {
-              openingModal.localMcpPortDraft = mcpSt.port;
-            }
-          }
-          if (gwSt) {
-            openingModal.gwStatus = gwSt;
-            if (openingModal.gwEnabledDraft === initGwEnabled) {
-              openingModal.gwEnabledDraft = gwSt.enabled;
-            }
-            if (openingModal.gwPortDraft === initGwPort) {
-              openingModal.gwPortDraft = gwSt.port;
-            }
-            if (openingModal.gwAllowLanDraft === initGwAllowLan) {
-              openingModal.gwAllowLanDraft = gwSt.allowLan;
-            }
-            if (openingModal.gwMediaEnabledDraft === initGwMediaEnabled) {
-              openingModal.gwMediaEnabledDraft = Boolean(gwSt.mediaEnabled);
-            }
-            if (openingModal.gwMinIntervalDraft === initGwMinInterval) {
-              openingModal.gwMinIntervalDraft = gwSt.minAccountIntervalSecs ?? 0;
-            }
-            if (openingModal.gwErrorCooldownDraft === initGwErrorCooldown) {
-              openingModal.gwErrorCooldownDraft = gwSt.errorCooldownSecs ?? 60;
-            }
-          }
-          if (
-            modal.tab === "computer" ||
-            modal.tab === "mcp" ||
-            modal.tab === "gateway"
-          ) {
-            rerenderPreservingScroll();
-          }
-        })
-        .catch(() => {});
-    }
+    if (!isMobile) loadSettingsTab(openingModal);
   }
 
   document.querySelector("#settings-btn")?.addEventListener("click", () => {
@@ -27715,6 +27501,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const nextTab = btn.dataset.settingsTab as SettingsTab | undefined;
       if (!nextTab || modal.tab === nextTab) return;
       modal.tab = nextTab;
+      if (!isMobilePlatform(state.platform)) loadSettingsTab(modal);
       modalInnerScrollTops[".settings-tab-body"] = 0;
       render();
       const bodyEl = document.querySelector<HTMLElement>(".settings-tab-body");
@@ -28286,7 +28073,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
 
     document.querySelector("#account-open-my-wins-btn")?.addEventListener("click", () => {
-      trackFeature("welfare.wins_open");
       void openWelfareModal("wins", true);
     });
 
@@ -29362,7 +29148,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const cur = modal;
     if (cur.kind !== "sync" || !cur.cloudConfigQr) return;
     try {
-      await navigator.clipboard.writeText(cur.cloudConfigQr.configUri);
+      await copyPrivateText(cur.cloudConfigQr.configUri);
       cur.webdavHint = t("已复制配置串");
     } catch {
       cur.webdavHint = t("复制失败，请手动复制配置串");
@@ -29572,7 +29358,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const cur = modal;
     if (cur.kind !== "sync" || !cur.lanShareInfo) return;
     try {
-      await navigator.clipboard.writeText(cur.lanShareInfo.syncUri);
+      await copyPrivateText(cur.lanShareInfo.syncUri);
       cur.copyHint = t("已复制同步串（可在另一台设备地址栏直接粘贴）");
     } catch {
       cur.copyHint = t("复制失败，请手动抄录地址与口令");
@@ -29741,7 +29527,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const cur = modal;
     if (cur.kind !== "sync" || !cur.fileExportResult) return;
     try {
-      await navigator.clipboard.writeText(cur.fileExportResult.bundleJson);
+      await copyPrivateText(cur.fileExportResult.bundleJson);
       cur.copyHint = t("已复制密文备份内容");
     } catch {
       cur.copyHint = t("复制失败，请点击保存 .maam 文件");
@@ -29790,7 +29576,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   const openProxyPoolModal = async (opts?: { createNew?: boolean; poolId?: string }) => {
-    trackFeature("modal.proxy_pool");
     const pools = state.proxyPools ?? [];
     const createOnly = Boolean(opts?.createNew);
     const targetPool: ProxyPool | undefined = createOnly
@@ -31107,7 +30892,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const url = snapshot?.dotOauthAuthorizeUrl;
       if (!url) return;
       try {
-        await navigator.clipboard.writeText(url);
+        await copyPrivateText(url);
         if (snapshot) {
           snapshot = { ...snapshot, notice: t("已复制 OpenAI 授权链接，可粘贴到无痕窗口登录") };
           rerenderPreservingScroll();
@@ -31581,8 +31366,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!isIconBtn) button.textContent = t("复制中…");
       try {
         await invoke<void>("copy_account_cookie", { providerId: targetPid, uuid });
-        button.dataset.copyLabel = t("已复制 Cookie");
-        if (!isIconBtn) button.textContent = t("已复制 Cookie");
+        button.dataset.copyLabel = state.platform === "macos" ? "已复制，60 秒后清理" : t("已复制 Cookie");
+        if (!isIconBtn) button.textContent = button.dataset.copyLabel;
         button.classList.add("copied");
         feedbackTimer = window.setTimeout(() => {
           button.classList.remove("copied");
@@ -32460,10 +32245,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
-  document.querySelector<HTMLInputElement>("#modal-telemetry-enabled-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind === "settings") {
-      modal.telemetryEnabled = (ev.currentTarget as HTMLInputElement).checked;
-    }
+  bindPrivacyPanel();
+  bindMuseFolders(state, rerenderPreservingScroll, showInlineNotice, () => {
+    void openSettingsModal("computer");
+  }, (uuid, text) => {
+    const key = `muse:${uuid}`;
+    const draft = cueDirectDrafts[key] ?? "";
+    cueDirectDrafts[key] = draft.trim() ? `${draft}\n\n${text}` : text;
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#privacy-test-proxies")?.addEventListener("click", () => {
+    if (snapshot) void refreshProxyHealth(snapshot.selectedProviderId);
   });
 
   document.querySelector<HTMLInputElement>("#modal-diag-summary-input")?.addEventListener("input", (ev) => {
@@ -32481,31 +32273,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const preview = await invoke<DiagnosticPreview>("build_diagnostic_preview");
       if (modal.kind === "settings") {
         modal.diagPreview = preview;
-      }
-    } catch (err) {
-      if (modal.kind === "settings") {
-        modal.diagError = String(err);
-      }
-    } finally {
-      if (modal.kind === "settings") {
-        modal.diagBusy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#modal-diag-submit-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "settings" || modal.saving || modal.diagBusy) return;
-    const summaryText = modal.diagSummary.trim();
-    modal.diagBusy = true;
-    modal.diagError = null;
-    render();
-    try {
-      const res = await invoke<DiagnosticSubmitResult>("submit_diagnostic_report", {
-        summary: summaryText ? summaryText : null,
-      });
-      if (modal.kind === "settings") {
-        modal.diagResult = res;
       }
     } catch (err) {
       if (modal.kind === "settings") {
@@ -32941,7 +32708,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector("#modal-bridge-copy-token-btn")?.addEventListener("click", (ev) => {
     const token = snapshot?.settings.browserBridge?.token ?? "";
-    void copyTextWithFlash(token, ev.currentTarget as HTMLElement);
+    void copyTextWithFlash(token, ev.currentTarget as HTMLElement, t("已复制"), true);
   });
   document.querySelector("#modal-bridge-regen-token-btn")?.addEventListener("click", () => {
     void applyBridgeConfig(true);
@@ -32986,7 +32753,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector("#modal-export-proto-capture-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "settings" || modal.saving) return;
-    trackFeature("diag.protocol_capture");
     modal.saving = true;
     modal.error = undefined;
     render();
@@ -34244,7 +34010,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       null,
       2
     );
-    void copyTextWithFlash(jsonSnippet, ev.currentTarget as HTMLButtonElement);
+    void copyTextWithFlash(jsonSnippet, ev.currentTarget as HTMLButtonElement, t("已复制"), true);
     showInlineNotice(t("已复制 MCP 配置 JSON"));
   });
 
@@ -34479,7 +34245,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#gw-copy-url-btn")?.addEventListener("click", (ev) => {
     if (modal.kind !== "settings") return;
     const url = modal.gwStatus?.baseUrl || `http://127.0.0.1:${modal.gwPortDraft || 19735}/v1`;
-    void copyTextWithFlash(url, ev.currentTarget as HTMLButtonElement);
+    void copyTextWithFlash(url, ev.currentTarget as HTMLButtonElement, t("已复制"), true);
     showInlineNotice(t("已复制网关 Base URL"));
   });
   document.querySelector("#gw-copy-key-btn")?.addEventListener("click", (ev) => {
@@ -34489,7 +34255,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       showInlineNotice(t("请先点击「保存网关配置」生成密钥"));
       return;
     }
-    void copyTextWithFlash(key, ev.currentTarget as HTMLButtonElement);
+    void copyTextWithFlash(key, ev.currentTarget as HTMLButtonElement, t("已复制"), true);
     showInlineNotice(t("已复制网关 API Key"));
   });
   document.querySelector("#gw-copy-curl-btn")?.addEventListener("click", (ev) => {
@@ -34498,7 +34264,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const key = modal.gwStatus?.apiKey || state.settings.localGateway?.apiKey || "YOUR_API_KEY";
     const poolAlias = state.settings.localGateway?.pools.find((p) => p.enabled)?.modelAlias || "muse-pool";
     const snippet = `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer ${key}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${poolAlias}","stream":true,"messages":[{"role":"user","content":"你好，请简短自我介绍"}]}'`;
-    void copyTextWithFlash(snippet, ev.currentTarget as HTMLButtonElement);
+    void copyTextWithFlash(snippet, ev.currentTarget as HTMLButtonElement, t("已复制"), true);
     showInlineNotice(t("已复制 curl 调用示例"));
   });
 
@@ -35373,7 +35139,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         saved = await callCommand("update_app_settings", {
           minimizeToTray: currentModal.minimizeToTray,
           preventSleep: currentModal.preventSleep,
-          telemetryEnabled: currentModal.telemetryEnabled,
+          telemetryEnabled: false,
           globalShortcut: currentModal.globalShortcut.trim(),
           autoApprove: currentModal.autoApprove,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
@@ -35808,7 +35574,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       if (saved && modal === currentModal) {
         await setModal({ kind: "none" });
-        void refreshProxyHealth(provider.id);
+        proxyHealthMap.clear();
       }
     } else if (currentModal.kind === "confirmRelogin") {
       if (currentModal.saving) return;
@@ -38632,24 +38398,13 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
   requestAnimationFrame(handleDesktopLayoutChange);
-  void refreshProxyHealth(snapshot.selectedProviderId);
+
   if (AUTO_CHECK_UPDATES_ENABLED) {
     setTimeout(() => {
       void runCheckForUpdates(true);
     }, 3000);
   }
   let lastWelfareFocusRefreshAt = 0;
-  setTimeout(() => {
-    lastWelfareFocusRefreshAt = Date.now();
-    void refreshWelfareData(true, true);
-  }, 1500);
-  window.setInterval(() => {
-    void maybeAutoCheckForUpdates();
-  }, 30 * 60 * 1000);
-  window.setInterval(() => {
-    lastWelfareFocusRefreshAt = Date.now();
-    void refreshWelfareData(false, true);
-  }, 5 * 60 * 1000);
   window.addEventListener("focus", () => {
     if (clearUnreadForActiveSelection(snapshot)) {
       rerenderPreservingScroll();
@@ -38659,7 +38414,7 @@ async function bootstrap(): Promise<void> {
       syncDesktopLeftPaneWidthToBackend(false);
     }
     void maybeAutoCheckForUpdates();
-    if (Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {
+    if (PROMO_UI_ENABLED && Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {
       lastWelfareFocusRefreshAt = Date.now();
       void refreshWelfareData(false, true);
     }
@@ -38792,8 +38547,6 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("online", () => {
     void maybeAutoCheckForUpdates();
     triggerSilentSelfHostedPull();
-    lastWelfareFocusRefreshAt = Date.now();
-    void refreshWelfareData(false, true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
@@ -38806,7 +38559,7 @@ async function bootstrap(): Promise<void> {
       }
       void maybeAutoCheckForUpdates();
       triggerSilentSelfHostedPull();
-      if (Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {
+      if (PROMO_UI_ENABLED && Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {
         lastWelfareFocusRefreshAt = Date.now();
         void refreshWelfareData(false, true);
       }
@@ -38818,6 +38571,82 @@ async function bootstrap(): Promise<void> {
 }
 
 let imQrPollSeq = 0;
+// Only request native state for the visible settings panel, after its first paint.
+let settingsTabRequest = 0;
+function loadSettingsTab(openingModal: Extract<ModalMode, { kind: "settings" }>): void {
+  const seq = ++settingsTabRequest;
+  const tab = openingModal.tab;
+  stopImStatusPolling();
+  if (!["integrations", "computer", "mcp", "gateway"].includes(tab)) return;
+  const current = () => seq === settingsTabRequest && modal === openingModal && openingModal.tab === tab && !openingModal.saving;
+  void waitNextFramePainted().then(async () => {
+    if (!current()) return;
+    if (tab === "integrations") {
+      startImStatusPolling(openingModal);
+      const [bridge, channels] = await Promise.all([
+        invoke<BrowserBridgeStatus>("get_browser_bridge_status").catch(() => null),
+        invoke<ImChannelRuntimeStatus[]>("get_im_channel_statuses").catch(() => null),
+      ]);
+      if (!current()) return;
+      if (bridge) openingModal.bridgeStatus = bridge;
+      if (channels) openingModal.imStatuses = channels;
+    } else if (tab === "computer") {
+      const [perms, queue] = await Promise.all([
+        invoke<DesktopPermissionStatus>("check_desktop_control_permissions").catch(() => null),
+        invoke<DesktopQueueStatus>("get_desktop_queue_status").catch(() => null),
+      ]);
+      if (!current()) return;
+      if (perms) openingModal.cuPerms = perms;
+      if (queue) openingModal.cuQueueStatus = queue;
+    } else {
+      const initMcpEnabled = openingModal.localMcpEnabledDraft;
+      const initMcpPort = openingModal.localMcpPortDraft;
+      const initGwEnabled = openingModal.gwEnabledDraft;
+      const initGwPort = openingModal.gwPortDraft;
+      const initGwAllowLan = openingModal.gwAllowLanDraft;
+      const initGwMediaEnabled = openingModal.gwMediaEnabledDraft;
+      const initGwMinInterval = openingModal.gwMinIntervalDraft;
+      const initGwErrorCooldown = openingModal.gwErrorCooldownDraft;
+      const mcpSt = tab === "mcp" ? await invoke<LocalMcpStatus>("get_local_mcp_status").catch(() => null) : null;
+      const gwSt = tab === "gateway" && hasProExtensions()
+        ? await invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status").catch(() => null)
+        : null;
+      if (!current()) return;
+      if (mcpSt) {
+        openingModal.localMcpStatus = mcpSt;
+        if (openingModal.localMcpEnabledDraft === initMcpEnabled) {
+          openingModal.localMcpEnabledDraft = mcpSt.enabled;
+        }
+        if (openingModal.localMcpPortDraft === initMcpPort) {
+          openingModal.localMcpPortDraft = mcpSt.port;
+        }
+      }
+      if (gwSt) {
+        openingModal.gwStatus = gwSt;
+        if (openingModal.gwEnabledDraft === initGwEnabled) {
+          openingModal.gwEnabledDraft = gwSt.enabled;
+        }
+        if (openingModal.gwPortDraft === initGwPort) {
+          openingModal.gwPortDraft = gwSt.port;
+        }
+        if (openingModal.gwAllowLanDraft === initGwAllowLan) {
+          openingModal.gwAllowLanDraft = gwSt.allowLan;
+        }
+        if (openingModal.gwMediaEnabledDraft === initGwMediaEnabled) {
+          openingModal.gwMediaEnabledDraft = Boolean(gwSt.mediaEnabled);
+        }
+        if (openingModal.gwMinIntervalDraft === initGwMinInterval) {
+          openingModal.gwMinIntervalDraft = gwSt.minAccountIntervalSecs ?? 0;
+        }
+        if (openingModal.gwErrorCooldownDraft === initGwErrorCooldown) {
+          openingModal.gwErrorCooldownDraft = gwSt.errorCooldownSecs ?? 60;
+        }
+      }
+    }
+    rerenderPreservingScroll();
+  });
+}
+
 let imStatusPollTimer: number | null = null;
 
 function stopImStatusPolling(): void {

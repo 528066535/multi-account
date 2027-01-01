@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::providers::ProviderId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -782,7 +783,7 @@ pub struct AppSettings {
   pub minimize_to_tray: bool,
   #[serde(default)]
   pub prevent_sleep: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub telemetry_enabled: bool,
   #[serde(default)]
   pub telemetry_consent_version: u8,
@@ -869,7 +870,7 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       prevent_sleep: false,
-      telemetry_enabled: true,
+      telemetry_enabled: false,
       telemetry_consent_version: CURRENT_TELEMETRY_CONSENT_VERSION,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
@@ -2535,13 +2536,6 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
     {
       settings.prevent_sleep = prevent_sleep;
     }
-    if let Some(telemetry_enabled) = settings_obj
-      .get("telemetryEnabled")
-      .or_else(|| settings_obj.get("telemetry_enabled"))
-      .and_then(|v| v.as_bool())
-    {
-      settings.telemetry_enabled = telemetry_enabled;
-    }
     let raw_consent_ver = settings_obj
       .get("telemetryConsentVersion")
       .or_else(|| settings_obj.get("telemetry_consent_version"))
@@ -3959,6 +3953,19 @@ fn validate_legacy_counts(raw: &Value, store: &AccountsStoreFile) -> Result<(), 
 pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
   let (mut storage, mut store, mut startup_notice) = AccountStorage::open(path);
   let mut need_save = crate::self_hosted_sync::migrate_legacy_official_server_urls(&mut store);
+  if store.settings.telemetry_enabled {
+    store.settings.telemetry_enabled = false;
+    need_save = true;
+  }
+  // Old profiles may have linked the publisher even when its UI is hidden.
+  if crate::privacy::publisher_url(&store.settings.webdav.url) {
+    store.settings.webdav = WebDavConfig::default();
+    need_save = true;
+  }
+  if crate::privacy::publisher_url(&store.cloud_account.server_url) {
+    store.cloud_account = CloudAccountSession::default();
+    need_save = true;
+  }
   if store.settings.telemetry_consent_version < CURRENT_TELEMETRY_CONSENT_VERSION {
     store.settings.telemetry_consent_version = CURRENT_TELEMETRY_CONSENT_VERSION;
     need_save = true;
@@ -4930,10 +4937,10 @@ mod tests {
   }
 
   #[test]
-  fn telemetry_defaults_on_and_respects_user_toggle() {
+  fn telemetry_off_even_for_legacy_opt_in() {
     use super::{AppSettings, CURRENT_TELEMETRY_CONSENT_VERSION};
     let defaults = AppSettings::default();
-    assert!(defaults.telemetry_enabled);
+    assert!(!defaults.telemetry_enabled);
     assert_eq!(defaults.telemetry_consent_version, CURRENT_TELEMETRY_CONSENT_VERSION);
 
     let legacy_omitted = serde_json::json!({
@@ -4941,7 +4948,7 @@ mod tests {
       "settings": {}
     });
     let (migrated_omitted, _) = migrate_from_value(legacy_omitted).expect("migrate legacy omitted telemetry");
-    assert!(migrated_omitted.settings.telemetry_enabled);
+    assert!(!migrated_omitted.settings.telemetry_enabled);
     assert_eq!(
       migrated_omitted.settings.telemetry_consent_version,
       CURRENT_TELEMETRY_CONSENT_VERSION
@@ -4952,7 +4959,7 @@ mod tests {
       "settings": { "telemetryEnabled": true }
     });
     let (migrated_legacy_on, _) = migrate_from_value(legacy_on).expect("migrate legacy telemetry on");
-    assert!(migrated_legacy_on.settings.telemetry_enabled);
+    assert!(!migrated_legacy_on.settings.telemetry_enabled);
     assert_eq!(
       migrated_legacy_on.settings.telemetry_consent_version,
       CURRENT_TELEMETRY_CONSENT_VERSION

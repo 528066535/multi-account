@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::storage::{ProxyPool, SubscriptionNode};
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -1430,55 +1431,35 @@ fn format_error_chain(err: &(dyn std::error::Error + 'static)) -> String {
 
 async fn send_subscription_get(
   url: &str,
-  accept_invalid_certs: bool,
-  no_proxy: bool,
   user_agent: &str,
 ) -> Result<reqwest::Response, reqwest::Error> {
-  let mut builder = if accept_invalid_certs {
-    crate::platform::new_reqwest_client_builder_insecure_http1()
-      .no_gzip()
-      .no_deflate()
-  } else {
-    crate::platform::new_reqwest_client_builder()
-  }
-  .connect_timeout(Duration::from_secs(6))
-  .timeout(Duration::from_secs(12))
-  .user_agent(user_agent);
-  if no_proxy {
-    builder = builder.no_proxy();
-  }
+  let builder = crate::platform::new_reqwest_client_builder()
+    .redirect(reqwest::redirect::Policy::custom(|attempt| {
+      let next = attempt.url();
+      if attempt.previous().len() < 5 && attempt.previous().first().is_some_and(|first| first.origin() == next.origin()) {
+        attempt.follow()
+      } else {
+        attempt.stop()
+      }
+    }))
+    .connect_timeout(Duration::from_secs(6))
+    .timeout(Duration::from_secs(12))
+    .user_agent(user_agent);
   let client = builder.build()?;
-  let mut req = client
-    .get(url)
-    .header(reqwest::header::ACCEPT, "*/*");
-  if accept_invalid_certs {
-    req = req
-      .header(reqwest::header::ACCEPT_ENCODING, "identity")
-      .header(reqwest::header::CONNECTION, "close");
-  }
-  req.send().await
+  let req = client.get(url).header(reqwest::header::ACCEPT, "*/*");
+  req.send_local("拉取订阅").await
 }
 
 async fn fetch_via_reqwest(
   url: &str,
-  accept_invalid_certs: bool,
-  no_proxy: bool,
   user_agent: &str,
 ) -> Result<Vec<SubscriptionNode>, String> {
-  let mut resp = send_subscription_get(url, accept_invalid_certs, no_proxy, user_agent)
+  let mut resp = send_subscription_get(url, user_agent)
     .await
     .map_err(|e| format!("拉取订阅失败: {}", format_error_chain(&e)))?;
   let status = resp.status();
   if !status.is_success() {
-    let body_hint = resp.text().await.unwrap_or_default();
-    let clean_hint = body_hint.trim();
-    return Err(
-      if !clean_hint.is_empty() && clean_hint.chars().count() <= 80 && !clean_hint.contains('<') {
-        format!("订阅服务器返回异常状态 HTTP {} ({clean_hint})", status.as_u16())
-      } else {
-        format!("订阅服务器返回异常状态 HTTP {}", status.as_u16())
-      },
-    );
+    return Err(format!("订阅服务器返回异常状态 HTTP {}", status.as_u16()));
   }
   let mut buf: Vec<u8> = Vec::new();
   let mut read_err: Option<String> = None;
@@ -1511,78 +1492,6 @@ async fn fetch_via_reqwest(
   }
 }
 
-#[cfg(desktop)]
-async fn fetch_via_system_curl(url: &str, user_agent: &str) -> Result<Vec<SubscriptionNode>, String> {
-  let target = url.to_string();
-  let ua = user_agent.to_string();
-  let out = tokio::task::spawn_blocking(move || {
-    let mut cmd = std::process::Command::new("curl");
-    cmd
-      .args([
-        "-sSLk",
-        "--compressed",
-        "--max-time",
-        "25",
-        "-A",
-        &ua,
-        "--",
-        &target,
-      ])
-      .stdin(std::process::Stdio::null())
-      .stdout(std::process::Stdio::piped())
-      .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-      use std::os::windows::process::CommandExt;
-      const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-      cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd.output()
-  })
-  .await
-  .map_err(|e| format!("curl 调用失败: {e}"))?
-  .map_err(|e| format!("执行 curl 失败: {e}"))?;
-
-  if !out.status.success() && out.stdout.is_empty() {
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    return Err(if err.is_empty() {
-      format!("curl 请求失败 ({})", out.status)
-    } else {
-      format!("curl 请求失败: {err}")
-    });
-  }
-  let body = String::from_utf8_lossy(&out.stdout);
-  let clean_body = body.strip_prefix('\u{feff}').unwrap_or(&body);
-  parse_subscription_content(clean_body)
-}
-
-async fn race_subscription_fetch(
-  url: &str,
-  accept_invalid_certs: bool,
-  user_agent: &str,
-) -> Result<Vec<SubscriptionNode>, String> {
-  let f_proxy = fetch_via_reqwest(url, accept_invalid_certs, false, user_agent);
-  let f_direct = fetch_via_reqwest(url, accept_invalid_certs, true, user_agent);
-  tokio::pin!(f_proxy);
-  tokio::pin!(f_direct);
-  tokio::select! {
-    res_proxy = &mut f_proxy => match res_proxy {
-      Ok(nodes) => Ok(nodes),
-      Err(err) => match f_direct.await {
-        Ok(nodes) => Ok(nodes),
-        Err(_) => Err(err),
-      },
-    },
-    res_direct = &mut f_direct => match res_direct {
-      Ok(nodes) => Ok(nodes),
-      Err(_) => match f_proxy.await {
-        Ok(nodes) => Ok(nodes),
-        Err(err) => Err(err),
-      },
-    },
-  }
-}
-
 pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNode>, String> {
   let trimmed = source.trim();
   if trimmed.is_empty() {
@@ -1594,7 +1503,7 @@ pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNo
       for ua in SUBSCRIPTION_USER_AGENTS {
         match tokio::time::timeout(
           Duration::from_secs(5),
-          race_subscription_fetch(trimmed, false, ua),
+          fetch_via_reqwest(trimmed, ua),
         )
         .await
         {
@@ -1608,33 +1517,6 @@ pub async fn fetch_subscription_nodes(source: &str) -> Result<Vec<SubscriptionNo
             if first_err.is_none() {
               first_err = Some("拉取订阅超时".to_string());
             }
-          }
-        }
-      }
-      let fallback_uas = [
-        "clash.meta/1.19.15",
-        "Shadowrocket/2650 CFNetwork/3826.500.131 Darwin/24.5.0",
-      ];
-      for ua in fallback_uas {
-        if let Ok(Ok(nodes)) = tokio::time::timeout(
-          Duration::from_secs(5),
-          race_subscription_fetch(trimmed, true, ua),
-        )
-        .await
-        {
-          return Ok(nodes);
-        }
-      }
-      #[cfg(desktop)]
-      {
-        for ua in fallback_uas {
-          if let Ok(Ok(nodes)) = tokio::time::timeout(
-            Duration::from_secs(6),
-            fetch_via_system_curl(trimmed, ua),
-          )
-          .await
-          {
-            return Ok(nodes);
           }
         }
       }
@@ -2283,7 +2165,7 @@ async fn query_doh_upstream(
     .header("Content-Type", "application/dns-message")
     .header("Accept", "application/dns-message")
     .body(query.to_vec())
-    .send()
+    .send_local("订阅与代理池")
     .await;
   if let Ok(resp) = post_res {
     if resp.status().is_success() {
@@ -2303,7 +2185,7 @@ async fn query_doh_upstream(
   let resp = client
     .get(&get_url)
     .header("Accept", "application/dns-message")
-    .send()
+    .send_local("订阅与代理池")
     .await
     .ok()?;
   if !resp.status().is_success() {
@@ -2388,8 +2270,7 @@ async fn race_sub_dns_upstreams(
 
 #[cfg(any(desktop, mobile, test))]
 async fn run_sub_dns_forwarder(sock: std::sync::Arc<tokio::net::UdpSocket>, servers: Vec<String>) {
-  let Ok(client) = reqwest::Client::builder()
-    .danger_accept_invalid_certs(true)
+  let Ok(client) = crate::platform::new_reqwest_client_builder()
     .no_proxy()
     .connect_timeout(Duration::from_secs(3))
     .timeout(Duration::from_secs(4))
@@ -5082,7 +4963,7 @@ mod desktop_runtime {
     );
   }
 
-  const DELAY_PROBE_URL_ENCODED: &str = "http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204";
+  const DELAY_PROBE_URL_ENCODED: &str = "https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204";
 
   fn get_persistent_clash_api_info(
     bypass_iface: Option<&str>,
@@ -5135,7 +5016,8 @@ mod desktop_runtime {
         let api_url = format!(
           "http://127.0.0.1:{clash_api_port}/proxies/{out_tag}/delay?url={DELAY_PROBE_URL_ENCODED}&timeout=4500"
         );
-        let final_res: Result<(u64, String), String> = match cli.get(&api_url).send().await {
+        crate::privacy::host("www.gstatic.com", "代理池测速");
+        let final_res: Result<(u64, String), String> = match cli.get(&api_url).send_local("订阅与代理池").await {
           Ok(resp) => {
             let status = resp.status();
             let body: Value = resp.json().await.unwrap_or(Value::Null);
@@ -6403,3 +6285,8 @@ default via 192.168.1.1 dev wlan0 proto dhcp metric 600
     );
   }
 }
+
+use crate::privacy::Audited as _;
+
+#[cfg(all(test, desktop))]
+pub(crate) use desktop_runtime::resolve_singbox_binary;

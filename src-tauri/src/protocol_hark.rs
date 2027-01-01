@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::protocol_client::{
   build_protocol_http_client, fetch_media_as_data_url, DirectUploadAttachment, ProtocolOutcome,
   ProtocolReply, SubmissionCheckpoint,
@@ -81,7 +82,7 @@ pub async fn check_session(
   let resp = match client
     .get(format!("{HARK_API_BASE}/auth/get-session"))
     .headers(hark_headers(cookie_header))
-    .send()
+    .send_local("Hark")
     .await
   {
     Ok(r) => r,
@@ -363,7 +364,7 @@ pub async fn fetch_account_status(
   let sess_resp = match client
     .get(format!("{HARK_API_BASE}/auth/get-session"))
     .headers(hark_headers(cookie_header))
-    .send()
+    .send_local("Hark")
     .await
   {
     Ok(r) => r,
@@ -412,7 +413,7 @@ pub async fn fetch_account_status(
   if let Ok(bill_resp) = client
     .get(format!("{HARK_API_BASE}/billing/summary"))
     .headers(hark_headers(cookie_header))
-    .send()
+    .send_local("Hark")
     .await
   {
     let code = bill_resp.status().as_u16();
@@ -440,7 +441,7 @@ pub async fn fetch_account_status(
     if let Ok(prof_resp) = client
       .get(format!("{HARK_API_BASE}/profile"))
       .headers(hark_headers(cookie_header))
-      .send()
+      .send_local("Hark")
       .await
     {
       if prof_resp.status().is_success() {
@@ -980,7 +981,7 @@ async fn presign_hark_image_keys(
     .post(format!("{HARK_API_BASE}/images/presign"))
     .headers(hark_headers(cookie_header))
     .json(&serde_json::json!({ "keys": unique_keys }))
-    .send()
+    .send_local("Hark")
     .await
   {
     Ok(resp) if resp.status().is_success() => {
@@ -1176,7 +1177,7 @@ async fn send_hark_get_with_retry(
     .get(url)
     .query(query)
     .headers(hark_headers(cookie_header))
-    .send()
+    .send_local("Hark")
     .await
   {
     Ok(r) => Ok(r),
@@ -1188,7 +1189,7 @@ async fn send_hark_get_with_retry(
         .get(url)
         .query(query)
         .headers(hark_headers(cookie_header))
-        .send()
+        .send_local("Hark")
         .await
         .map_err(|e| crate::protocol_client::format_reqwest_error(&e))
     }
@@ -1313,7 +1314,7 @@ async fn upload_hark_attachments(
         "content_type": mime,
         "size": byte_len,
       }))
-      .send()
+      .send_local("Hark")
       .await
       .map_err(|e| format!("Hark 申请上传签名失败: {e}"))?;
     let p_status = presign_resp.status().as_u16();
@@ -1359,7 +1360,7 @@ async fn upload_hark_attachments(
       .put(upload_url)
       .header(reqwest::header::CONTENT_TYPE, put_ct)
       .body(raw_bytes)
-      .send()
+      .send_local("Hark")
       .await
       .map_err(|e| format!("Hark S3 文件直传失败: {e}"))?;
     if !put_resp.status().is_success() {
@@ -1373,7 +1374,7 @@ async fn upload_hark_attachments(
         "s3_key": s3_key,
         "path": path,
       }))
-      .send()
+      .send_local("Hark")
       .await
       .map_err(|e| format!("Hark 上传确认失败: {e}"))?;
     if !fin_resp.status().is_success() {
@@ -1636,7 +1637,7 @@ pub async fn send_and_poll_reply(
       .query(&[("cid", cid.as_str())])
       .headers(hark_headers(cookie_header))
       .json(&send_body)
-      .send()
+      .send_local("Hark")
       .await
     {
       Ok(r) => r,
@@ -1650,7 +1651,7 @@ pub async fn send_and_poll_reply(
               .query(&[("cid", cid.as_str())])
               .headers(hark_headers(cookie_header))
               .json(&send_body)
-              .send()
+              .send_local("Hark")
               .await
             {
               Ok(r) => r,
@@ -1796,7 +1797,7 @@ pub async fn resolve_approval_and_resume_with_ignored(
       ("first", "1"),
     ])
     .headers(hark_headers(cookie_header))
-    .send()
+    .send_local("Hark")
     .await
   {
     if pre_resp.status().is_success() {
@@ -1898,7 +1899,7 @@ pub async fn resolve_approval_and_resume_with_ignored(
       .post(format!("{HARK_API_BASE}/messages/tool-response"))
       .headers(hark_headers(cookie_header))
       .json(&body)
-      .send()
+      .send_local("Hark")
   };
   let mut resp = match submit_decision(&client, decision_value).await {
     Ok(r) => r,
@@ -2272,7 +2273,7 @@ pub async fn start_hark_desktop_oauth(
     .header(reqwest::header::ORIGIN, "https://app.hark.com")
     .header(reqwest::header::REFERER, "https://app.hark.com/login")
     .json(&body)
-    .send()
+    .send_local("Hark")
     .await
     .map_err(|e| format!("请求 Hark OAuth 启动接口失败: {e}"))?;
 
@@ -2467,7 +2468,7 @@ pub async fn redeem_hark_desktop_code(
     req = req.header("X-Hark-Region", r);
   }
   let resp = req
-    .send()
+    .send_local("Hark")
     .await
     .map_err(|e| format!("请求 Hark 授权兑换接口失败: {e}"))?;
 
@@ -2875,3 +2876,5 @@ mod tests {
     );
   }
 }
+
+use crate::privacy::Audited as _;

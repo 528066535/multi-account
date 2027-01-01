@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::providers::ProviderId;
 use crate::session_manager::SessionManager;
 use crate::storage::{
@@ -967,7 +968,7 @@ async fn r2_presigned_put(upload_url: &str, bytes: &[u8]) -> Result<(), String> 
     .put(clean)
     .header("Content-Type", "application/octet-stream")
     .body(bytes.to_vec())
-    .send()
+    .send_local("自建同步")
     .await
     .map_err(|e| describe_r2_transport_error("直传对象存储", e))?;
   let status = resp.status();
@@ -985,7 +986,7 @@ async fn r2_presigned_get(download_url: &str, max_bytes: usize) -> Result<Vec<u8
   let client = presign_http_client(180)?;
   let mut resp = client
     .get(clean)
-    .send()
+    .send_local("自建同步")
     .await
     .map_err(|e| describe_r2_transport_error("直连下载对象存储", e))?;
   let status = resp.status();
@@ -2139,3 +2140,5 @@ mod tests {
     assert!(clean.contains("请求对象存储失败"));
   }
 }
+
+use crate::privacy::Audited as _;

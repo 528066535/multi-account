@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -446,7 +447,7 @@ async fn fetch_verified_manifest(
     .get(&url)
     .header("Accept", "application/json")
     .header("X-App-Version", env!("CARGO_PKG_VERSION"))
-    .send()
+    .send_local("更新")
     .await
     .map_err(|e| format!("获取前端热更新清单失败: {e}"))?;
   if !resp.status().is_success() {
@@ -632,7 +633,7 @@ pub async fn apply_frontend_hot_update(
     let resp = client
       .get(&url)
       .header("X-App-Version", env!("CARGO_PKG_VERSION"))
-      .send()
+      .send_local("更新")
       .await
       .map_err(|e| format!("下载增量文件失败: {e}"))?;
     if !resp.status().is_success() {
@@ -754,3 +755,5 @@ pub fn rollback_frontend_hot_update(app: &AppHandle) -> Result<(), String> {
   clear_active_hot_bundle(&app_data_dir);
   Ok(())
 }
+
+use crate::privacy::Audited as _;

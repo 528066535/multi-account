@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::protocol_client::{
   build_protocol_http_client, extract_markdown_media, format_reqwest_error, ProtocolOutcome,
   ProtocolReply, CHROME_UA, DirectUploadAttachment,
@@ -440,7 +441,7 @@ pub async fn rotate_cookies_detailed(
     .post(GEMINI_ROTATE_URL)
     .headers(h)
     .body("[000,\"-0000000000000000000\"]")
-    .send()
+    .send_local("Gemini")
     .await
   {
     Ok(r) => r,
@@ -643,7 +644,7 @@ pub async fn resolve_session_info(
   let resp = match client
     .get(&app_url)
     .headers(base_headers(&effective_cookie, &app_url))
-    .send()
+    .send_local("Gemini")
     .await
   {
     Ok(r) => r,
@@ -827,7 +828,7 @@ async fn upload_attachment(
     .post(GEMINI_UPLOAD_URL)
     .headers(h)
     .body(body)
-    .send()
+    .send_local("Gemini")
     .await
     .map_err(|e| format!("上传附件「{}」到 Gemini 失败: {}", att.name, format_reqwest_error(&e)))?;
   let status = resp.status().as_u16();
@@ -1128,7 +1129,7 @@ pub async fn send_and_stream_reply(
     h.insert(COOKIE, v);
   }
 
-  let mut resp = match client.post(url).headers(h).body(form_body).send().await {
+  let mut resp = match client.post(url).headers(h).body(form_body).send_local("Gemini").await {
     Ok(r) => r,
     Err(err) => {
       return ProtocolOutcome::FallbackWebView(format!(
@@ -1352,6 +1353,7 @@ mod tests {
 
 #[cfg(desktop)]
 pub mod desktop_browser_login {
+  use crate::privacy::Audited as _;
   use super::extract_auth_user_from_url;
   use futures_util::{SinkExt, StreamExt};
   use rusqlite::{Connection, OpenFlags};
@@ -2315,7 +2317,7 @@ pub mod desktop_browser_login {
       {
         if let Ok(resp) = client
           .get(format!("http://127.0.0.1:{DEFAULT_CDP_PORT}/json/list"))
-          .send()
+          .send_local("Gemini")
           .await
         {
           if resp.status().is_success() {
@@ -2357,7 +2359,7 @@ pub mod desktop_browser_login {
         .map_err(|e| format!("初始化本地调试客户端失败: {e}"))?;
       let list_resp = match client
         .get(format!("http://127.0.0.1:{DEFAULT_CDP_PORT}/json/list"))
-        .send()
+        .send_local("Gemini")
         .await
       {
         Ok(r) if r.status().is_success() => r,
@@ -2377,7 +2379,7 @@ pub mod desktop_browser_login {
       let mut raw_cookies: Option<Vec<CdpCookie>> = None;
       if let Ok(ver_resp) = client
         .get(format!("http://127.0.0.1:{DEFAULT_CDP_PORT}/json/version"))
-        .send()
+        .send_local("Gemini")
         .await
       {
         if let Ok(ver) = ver_resp.json::<CdpVersion>().await {
@@ -2695,3 +2697,5 @@ pub mod desktop_browser_login {
     }
   }
 }
+
+use crate::privacy::Audited as _;

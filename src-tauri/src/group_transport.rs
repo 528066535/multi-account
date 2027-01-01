@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::storage::{
   now_ms, normalize_uuid, AccountKey, ExternalAgentKind, ExternalAgentRecord,
 };
@@ -180,7 +181,7 @@ pub async fn fetch_openai_models(base_url: &str, api_key: &str) -> Result<Vec<St
     }
     req
   };
-  let resp = match build_req(&client).send().await {
+  let resp = match build_req(&client).send_local("群聊服务").await {
     Ok(r) => r,
     Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
       let fresh = crate::platform::new_reqwest_client_builder_with_alpn(true)
@@ -192,7 +193,7 @@ pub async fn fetch_openai_models(base_url: &str, api_key: &str) -> Result<Vec<St
         .build()
         .map_err(|e| format!("初始化 HTTP/1.1 客户端失败: {e}"))?;
       build_req(&fresh)
-        .send()
+        .send_local("群聊服务")
         .await
         .map_err(|e| format!("拉取模型列表失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
     }
@@ -588,7 +589,7 @@ where
     req: reqwest::RequestBuilder,
     stop_rx: &mut Option<tokio::sync::watch::Receiver<u64>>,
   ) -> Result<Result<reqwest::Response, reqwest::Error>, String> {
-    let fut = tokio::time::timeout(Duration::from_secs(90), req.send());
+    let fut = tokio::time::timeout(Duration::from_secs(90), req.send_local("群聊服务"));
     if let Some(rx) = stop_rx.as_mut() {
       tokio::select! {
         _ = rx.changed() => Err("STOPPED".to_string()),
@@ -1065,7 +1066,7 @@ where
       }
       req
     };
-    let resp = match build_step_req(&client).send().await {
+    let resp = match build_step_req(&client).send_local("群聊服务").await {
       Ok(r) => r,
       Err(first_err) if crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err) => {
         let fresh_cli = crate::platform::new_reqwest_client_builder_with_alpn(true)
@@ -1078,7 +1079,7 @@ where
           .map_err(|e| format!("初始化 HTTP/1.1 API 客户端失败: {e}"))?;
         client = fresh_cli;
         build_step_req(&client)
-          .send()
+          .send_local("群聊服务")
           .await
           .map_err(|e| format!("请求模型 API 失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
       }
@@ -1980,3 +1981,5 @@ mod tests {
     assert!(svg_out[1]["text"].as_str().unwrap().contains("<svg"));
   }
 }
+
+use crate::privacy::Audited as _;

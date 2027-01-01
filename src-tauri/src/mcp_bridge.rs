@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::browser_bridge::{constant_time_eq, generate_bridge_token};
 use crate::desktop_tools::{classify_tool_risk, desktop_tool_schemas, DesktopToolRisk};
 use crate::session_manager::SessionManager;
@@ -369,7 +370,7 @@ async fn http_initialize_session(
     }),
     None,
   )
-  .send()
+  .send_local("MCP")
   .await
   .map_err(|e| format!("初始化 MCP HTTP 会话失败: {e}"))?;
   let init_status = init_resp.status();
@@ -391,7 +392,7 @@ async fn http_initialize_session(
     }),
     session_id.as_deref(),
   )
-  .send()
+  .send_local("MCP")
   .await;
   Ok(session_id)
 }
@@ -423,7 +424,7 @@ async fn http_send_rpc(
       "method": method,
       "params": params
     }))
-    .send()
+    .send_local("MCP")
     .await
     .map_err(|e| (0u16, format!("请求 MCP HTTP 服务失败: {e}")))?;
 
@@ -2795,3 +2796,5 @@ done
     assert!(stripped.contains("稍等片刻。"));
   }
 }
+
+use crate::privacy::Audited as _;

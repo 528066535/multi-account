@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 fn should_accept_incoming_sync_cookie(
@@ -2610,7 +2611,6 @@ impl SessionManager {
       let (u, g) = crate::sync_bundle::upload_cloud_sync_bundle(app, &cfg, encrypted).await?;
       (u, g, None)
     };
-    crate::observability::record_feature("sync.push");
     self
       .last_pushed_mutation_version
       .store(ver, Ordering::SeqCst);
@@ -2678,7 +2678,6 @@ impl SessionManager {
       )
     };
     let payload = Self::decrypt_sync_bundle_async(encrypted, passphrase.clone()).await?;
-    crate::observability::record_feature("sync.pull");
     if let Some(rev) = pulled_rev {
       let mut locked = self.inner.lock().await;
       locked.store.settings.webdav.last_remote_revision = rev;
@@ -5567,12 +5566,6 @@ impl SessionManager {
         return Err(err);
       }
     };
-    crate::observability::record_feature(if is_register {
-      "account.register"
-    } else {
-      "account.login"
-    });
-
     let (rt_cfg, should_pull) = {
       let mut locked = self.inner.lock().await;
       let previous_account = locked.store.cloud_account.clone();
@@ -5646,7 +5639,6 @@ impl SessionManager {
       }
       (synced_cfg, pull)
     };
-    self.trigger_telemetry_flush();
 
     if should_pull {
       self.run_cloud_auto_pull(app, false).await;

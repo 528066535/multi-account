@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::protocol_client::{
   build_protocol_http_client, extract_markdown_media, fetch_media_as_data_url, ProtocolOutcome,
   ProtocolReply, SubmissionCheckpoint,
@@ -426,7 +427,7 @@ async fn cue_rpc_post(
     .post(&url)
     .headers(cue_rpc_headers(cookie_header, token))
     .json(&body)
-    .send()
+    .send_local("Cue")
     .await
   {
     Ok(r) => r,
@@ -456,7 +457,7 @@ async fn cue_rpc_post(
         .post(&url)
         .headers(cue_rpc_headers(cookie_header, token))
         .json(&body)
-        .send()
+        .send_local("Cue")
         .await
       {
         Ok(r) => r,
@@ -1793,7 +1794,7 @@ async fn upload_cue_attachments(
         "fileType": mime_type,
         "fileSize": file_size,
       }))
-      .send()
+      .send_local("Cue")
       .await
     {
       Ok(r) => r,
@@ -1848,7 +1849,7 @@ async fn upload_cue_attachments(
         encode_cue_content_disposition(filename, mime_type),
       )
       .body(bytes);
-    let put_resp = match put_req.send().await {
+    let put_resp = match put_req.send_local("Cue").await {
       Ok(r) => r,
       Err(e) => {
         return ProtocolOutcome::FallbackWebView(format!(
@@ -1871,7 +1872,7 @@ async fn upload_cue_attachments(
         "filename": filename,
         "fileSize": file_size,
       }))
-      .send()
+      .send_local("Cue")
       .await
     {
       Ok(r) => r,
@@ -2352,7 +2353,7 @@ pub async fn fetch_session_messages(
     let resp = match client
       .get(&url)
       .headers(cue_rpc_headers(cookie_header, token.as_deref()))
-      .send()
+      .send_local("Cue")
       .await
     {
       Ok(r) => r,
@@ -2911,3 +2912,5 @@ mod tests {
     assert_eq!(cue_attachment_bytes(&data_url_att).unwrap(), b"abc");
   }
 }
+
+use crate::privacy::Audited as _;

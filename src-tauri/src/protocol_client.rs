@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::storage::GroupMediaAttachment;
 use base64::Engine as _;
 use std::collections::HashMap;
@@ -650,7 +651,7 @@ async fn resolve_media_fake_ip(
           .header(reqwest::header::ACCEPT, "application/dns-json")
           .query(&[("name", host.as_str()), ("type", kind)]);
         async move {
-          let mut response = request.send().await.ok()?.error_for_status().ok()?;
+          let mut response = request.send_local("媒体资源").await.ok()?.error_for_status().ok()?;
           let response: serde_json::Value =
             serde_json::from_slice(&read_media_bytes(&mut response, 64 * 1024).await?).ok()?;
           if response.get("Status")?.as_u64()? != 0 {
@@ -818,7 +819,7 @@ pub async fn fetch_media_response_with_timeout(
     if send_cookie {
       request = request.header(reqwest::header::COOKIE, cookie_header);
     }
-    let response = request.send().await.ok()?;
+    let response = request.send_local("媒体资源").await.ok()?;
     if response.status().is_success() {
       return Some(response);
     }
@@ -1007,3 +1008,5 @@ mod tests {
     assert!(!is_proxy_or_waf_html_error(403, r#"{"error":"session expired"}"#));
   }
 }
+
+use crate::privacy::Audited as _;

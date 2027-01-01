@@ -1,5 +1,6 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 (() => {
-  const REPO = "ldjx7/multi-agent-account-manager";
+  const REPO = "528066535/multi-account";
   const RELEASE_BASE = `https://github.com/${REPO}/releases/latest/download/`;
 
   const OS_DOWNLOADS = {

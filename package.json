@@ -1,8 +1,9 @@
 {
+  "description": "Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).",
   "name": "multi-agent-account-manager",
   "private": true,
   "version": "0.10.0",
-  "homepage": "https://diehao.ldjx7.qzz.io",
+  "homepage": "https://github.com/528066535/multi-account",
   "type": "module",
   "scripts": {
     "dev": "vite",

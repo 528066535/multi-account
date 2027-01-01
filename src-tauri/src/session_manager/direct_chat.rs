@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use super::*;
 
 #[derive(Debug, Clone)]
@@ -538,6 +539,24 @@ impl SessionManager {
       || (acc.auth_state == AuthState::Authenticated
         && (acc.provider_id.is_hark() || acc.provider_id.is_muse())
         && acc.lightweight_chat)
+  }
+
+  #[cfg(target_os = "macos")]
+  pub(crate) async fn muse_file_account(&self, key: &AccountKey) -> Result<AccountRecord, String> {
+    let locked = self.inner.lock().await;
+    if !locked.store.settings.computer_use.enabled {
+      return Err("请先在设置 → 电脑控制中开启本机控制".into());
+    }
+    let account = locked.store.accounts.iter().find(|a| a.provider_id.is_muse()
+      && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated && a.lightweight_chat)
+      .ok_or("请先登录 Muse 并切换到协议模式")?;
+    Ok(account.clone())
+  }
+
+  #[cfg(target_os = "macos")]
+  pub(crate) async fn muse_file_proxy(&self, account: &AccountRecord) -> Result<Option<Url>, String> {
+    let locked = self.inner.lock().await;
+    Self::resolve_account_effective_proxy(&locked.store, account)
   }
 
   pub(crate) async fn read_protocol_cookie_header_for_key(
@@ -2744,7 +2763,7 @@ impl SessionManager {
         ctx_prompt = Some(format!("{note_prefix}\n\n{base_user}"));
       }
       if !key.provider_id.is_external() {
-        if let Some(cu_prefix) = Self::build_context_desktop_prompt(&locked) {
+        if let Some(cu_prefix) = Self::direct_desktop_prompt(&locked, &key) {
           let chat_key = format!("direct:{}:{}", key.provider_id.as_str(), uuid);
           crate::desktop_tools::reset_chat_desktop_session(&chat_key);
           let base_user = ctx_prompt.take().unwrap_or_else(|| {
@@ -2831,8 +2850,6 @@ impl SessionManager {
       self.cancel_dot_watchers_for_account(&key.uuid);
     }
     self.emit_snapshot(app, &snap);
-    crate::observability::record_feature("chat.direct.send");
-    crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
     if remote_target_device_id.is_none() {
       self.dispatch_direct_turn_with_brain_targets(
         app,
@@ -4957,7 +4974,7 @@ impl SessionManager {
         ctx_prompt = Some(format!("{note_prefix}\n\n{base_user}"));
       }
       if !key.provider_id.is_external() {
-        if let Some(cu_prefix) = Self::build_context_desktop_prompt(&locked) {
+        if let Some(cu_prefix) = Self::direct_desktop_prompt(&locked, &key) {
           let chat_key = format!("direct:{}:{}", key.provider_id.as_str(), uuid);
           crate::desktop_tools::reset_chat_desktop_session(&chat_key);
           let base_user = ctx_prompt.take().unwrap_or_else(|| {
@@ -5036,8 +5053,6 @@ impl SessionManager {
       self.cancel_dot_watchers_for_account(&key.uuid);
     }
     self.emit_snapshot(app, &snap);
-    crate::observability::record_feature("chat.direct.send");
-    crate::observability::record_feature(&format!("provider.{}", key.provider_id.as_str()));
     if remote_target_device_id.is_none() {
       self.dispatch_direct_turn_with_brain_targets(
         app,

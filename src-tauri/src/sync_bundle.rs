@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 use crate::platform::ImportedCookieSpec;
 use crate::storage::{
   now_ms, AccountRecord, BrowserBridgeConfig, CloudSyncProvider, ComputerUseSettings,
@@ -1027,6 +1028,9 @@ pub fn normalize_relay_base_url(raw: &str) -> Result<String, String> {
   if effective.is_empty() {
     return Err("请先填写 Cloudflare Worker 中转地址（https://...）".to_string());
   }
+  if crate::privacy::publisher_url(effective) {
+    return Err("本地版不连接叠号官方中转".into());
+  }
   let parsed = Url::parse(effective).map_err(|_| "中转服务地址格式无效".to_string())?;
   if parsed.scheme() != "https" {
     return Err("出于安全考虑，加密中转通道仅支持 HTTPS 地址".to_string());
@@ -1263,7 +1267,7 @@ async fn relay_http_request(
       req = req.body(payload);
     }
     let resp = req
-      .send()
+      .send_local("手动配置的同步")
       .await
       .map_err(|e| format!("连接加密中转通道失败: {e}"))?;
     let status = resp.status().as_u16();
@@ -1482,6 +1486,9 @@ pub fn normalize_http_sync_url(raw_url: &str, label: &str) -> Result<String, Str
     .map(str::trim)
     .filter(|h| !h.is_empty())
     .ok_or_else(|| format!("{label} 地址缺少域名或主机"))?;
+  if crate::privacy::publisher_url(parsed.as_str()) {
+    return Err("本地版不连接叠号官方云服务".into());
+  }
   let allow_http = scheme == "http" && is_local_or_private_host(host);
   if scheme != "https" && !allow_http {
     return Err(format!("公网 {label} 仅允许使用 HTTPS 地址"));
@@ -1813,7 +1820,7 @@ async fn send_sync_request_with_retry(
     if attempt > 0 {
       tokio::time::sleep(Duration::from_millis(400)).await;
     }
-    match build_req(default_client).send().await {
+    match build_req(default_client).send_local("手动配置的同步").await {
       Ok(resp) => return Ok(resp),
       Err(err) => {
         if !is_retryable_sync_transport_error(&err, allow_timeout_retry) {
@@ -1833,7 +1840,7 @@ async fn send_sync_request_with_retry(
     .timeout(Duration::from_secs(timeout_secs))
     .build();
   if let Ok(direct) = direct_client {
-    if let Ok(resp) = build_req(&direct).send().await {
+    if let Ok(resp) = build_req(&direct).send_local("手动配置的同步").await {
       return Ok(resp);
     }
   }
@@ -2434,6 +2441,9 @@ pub fn normalize_webdav_target(
     .filter(|h| !h.is_empty())
     .ok_or_else(|| "WebDAV 服务地址缺少域名或主机".to_string())?
     .to_string();
+  if crate::privacy::publisher_url(parsed.as_str()) {
+    return Err("本地版不连接叠号官方云服务".into());
+  }
   let allow_http = scheme == "http" && is_local_or_private_host(&host);
   if scheme != "https" && !allow_http {
     return Err("公网 WebDAV 仅允许使用 HTTPS 地址".to_string());
@@ -3038,3 +3048,5 @@ mod tests {
     assert!(!sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/sync/push"));
   }
 }
+
+use crate::privacy::Audited as _;

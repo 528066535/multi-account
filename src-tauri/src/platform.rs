@@ -1,3 +1,4 @@
+// Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 #[cfg(desktop)]
 use std::path::Path;
 #[cfg(desktop)]
@@ -2002,7 +2003,9 @@ mod macos_traffic_lights {
 }
 
 #[cfg(target_os = "macos")]
-pub fn position_macos_traffic_lights(window: &tauri::Window, x: f64, center_y: f64) {
+pub fn position_macos_traffic_lights(window: &tauri::Window, zoom: f64) {
+  // Keep the native buttons centered in the 46px desktop title bar.
+  let (x, center_y) = (16.0 * zoom, 23.0 * zoom);
   let win_clone = window.clone();
   let _ = window.run_on_main_thread(move || unsafe {
     let Ok(raw_win) = win_clone.ns_window() else {
@@ -3035,6 +3038,9 @@ fn macos_cookie_op_lock() -> &'static tokio::sync::Mutex<()> {
 }
 
 #[cfg(target_os = "macos")]
+mod macos_cookie_views;
+
+#[cfg(target_os = "macos")]
 mod macos_store_pins {
   use objc2::rc::Retained;
   use objc2_foundation::NSHTTPCookie;
@@ -3117,6 +3123,15 @@ pub async fn read_macos_cookies_for_url(
   uuid: Uuid,
   url: url::Url,
 ) -> Result<(String, CookieExpirySummary), String> {
+  macos_cookie_views::read_with_warmup(|| read_macos_cookies_for_url_once(app, uuid, url.clone())).await
+}
+
+#[cfg(target_os = "macos")]
+async fn read_macos_cookies_for_url_once(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+  url: url::Url,
+) -> Result<Option<(String, CookieExpirySummary)>, String> {
   use objc2::{AnyThread, MainThreadMarker};
   use objc2_foundation::{NSArray, NSHTTPCookie, NSString, NSUUID};
   use objc2_web_kit::WKWebsiteDataStore;
@@ -3164,12 +3179,12 @@ pub async fn read_macos_cookies_for_url(
           None => (String::new(), CookieExpirySummary::default()),
         };
         if let Some(tx) = sender_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-          let _ = tx.send(Ok(res));
+          let _ = tx.send(Ok(Some(res)));
         }
         return;
       };
       let cookie_store = unsafe { store.httpCookieStore() };
-      let store_pin = macos_store_pins::pin_read_store(store);
+      let store_pin = macos_store_pins::pin_read_store(store.clone());
       pin_id_main.store(store_pin, Ordering::SeqCst);
 
       let sender_cb = Arc::clone(&sender_slot);
@@ -3177,6 +3192,9 @@ pub async fn read_macos_cookies_for_url(
         let outcome = catch_unwind(AssertUnwindSafe(|| {
           let now_ms = crate::storage::now_ms();
           let all_cookies = unsafe { cookies.as_ref() }.to_vec();
+          if all_cookies.is_empty() && macos_cookie_views::warming(uuid, &store) {
+            return None;
+          }
           if !macos_supports_persistent_data_stores() {
             if let Some(dir) = app_data_dir_cb.as_deref() {
               snapshot_ns_cookies_to_macos13_disk(dir, uuid, &all_cookies);
@@ -3216,7 +3234,7 @@ pub async fn read_macos_cookies_for_url(
           pairs.sort_by_key(|(path_len, _)| std::cmp::Reverse(*path_len));
           let header = pairs.into_iter().map(|(_, pair)| pair).collect::<Vec<_>>().join("; ");
           let summary = summarize_cookie_expiry(&metas, now_ms);
-          (header, summary)
+          Some((header, summary))
         }));
         let id = pin_id_cb.swap(0, Ordering::SeqCst);
         if id != 0 {
@@ -3540,6 +3558,17 @@ pub async fn read_macos_cookie_specs_for_hosts(
   uuid: Uuid,
   allowed_hosts: Vec<String>,
 ) -> Result<Vec<ImportedCookieSpec>, String> {
+  macos_cookie_views::read_with_warmup(|| {
+    read_macos_cookie_specs_for_hosts_once(app, uuid, allowed_hosts.clone())
+  }).await
+}
+
+#[cfg(target_os = "macos")]
+async fn read_macos_cookie_specs_for_hosts_once(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+  allowed_hosts: Vec<String>,
+) -> Result<Option<Vec<ImportedCookieSpec>>, String> {
   use objc2::{AnyThread, MainThreadMarker};
   use objc2_foundation::{NSArray, NSHTTPCookie, NSString, NSUUID};
   use objc2_web_kit::WKWebsiteDataStore;
@@ -3584,12 +3613,12 @@ pub async fn read_macos_cookie_specs_for_hosts(
           None => Vec::new(),
         };
         if let Some(tx) = sender_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
-          let _ = tx.send(Ok(out));
+          let _ = tx.send(Ok(Some(out)));
         }
         return;
       };
       let cookie_store = unsafe { store.httpCookieStore() };
-      let store_pin = macos_store_pins::pin_read_store(store);
+      let store_pin = macos_store_pins::pin_read_store(store.clone());
       pin_id_main.store(store_pin, Ordering::SeqCst);
 
       let sender_cb = Arc::clone(&sender_slot);
@@ -3597,6 +3626,9 @@ pub async fn read_macos_cookie_specs_for_hosts(
         let outcome = catch_unwind(AssertUnwindSafe(|| {
           let now_ms = crate::storage::now_ms();
           let all_cookies = unsafe { cookies.as_ref() }.to_vec();
+          if all_cookies.is_empty() && macos_cookie_views::warming(uuid, &store) {
+            return None;
+          }
           if !macos_supports_persistent_data_stores() {
             if let Some(dir) = app_data_dir_cb.as_deref() {
               snapshot_ns_cookies_to_macos13_disk(dir, uuid, &all_cookies);
@@ -3646,7 +3678,7 @@ pub async fn read_macos_cookie_specs_for_hosts(
               max_age_secs,
             });
           }
-          out
+          Some(out)
         }));
         let id = pin_id_cb.swap(0, Ordering::SeqCst);
         if id != 0 {
@@ -3677,30 +3709,92 @@ pub async fn read_macos_cookie_specs_for_hosts(
   res?
 }
 
+#[cfg(target_os = "macos")]
+mod protected_clipboard {
+  use objc2_app_kit::{NSPasteboard, NSPasteboardContentsOptions, NSPasteboardTypeString};
+  use objc2_foundation::NSString;
+  use std::sync::Mutex;
+
+  static LAST: Mutex<Option<isize>> = Mutex::new(None);
+  const TIMEOUT_SECONDS: u64 = 60;
+
+  fn write(board: &NSPasteboard, text: &str) -> Result<isize, String> {
+    let stamp = board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+    // NSPasteboardTypeString is an immutable framework constant.
+    let kind = unsafe { NSPasteboardTypeString };
+    let marker = NSString::from_str("org.nspasteboard.ConcealedType");
+    if !board.setString_forType(&NSString::from_str(""), &marker)
+      || !board.setString_forType(&NSString::from_str(text), kind) {
+      return Err("系统剪贴板写入失败".into());
+    }
+    Ok(stamp)
+  }
+
+  fn clear_if_unchanged(board: &NSPasteboard, stamp: isize) -> bool {
+    if board.changeCount() != stamp { return false; }
+    board.clearContents();
+    true
+  }
+
+  // Must run on the main thread. Never read another app's clipboard contents.
+  pub(super) fn expire(expected: Option<isize>) {
+    let mut slot = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if expected.is_some() && expected != *slot { return; }
+    if let Some(stamp) = slot.take() {
+      clear_if_unchanged(&NSPasteboard::generalPasteboard(), stamp);
+    }
+  }
+
+  pub(super) fn copy(app: tauri::AppHandle, text: &str) -> Result<(),String> {
+    let stamp = write(&NSPasteboard::generalPasteboard(), text)?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(stamp);
+    tauri::async_runtime::spawn(async move {
+      tokio::time::sleep(std::time::Duration::from_secs(TIMEOUT_SECONDS)).await;
+      let _ = app.run_on_main_thread(move || expire(Some(stamp)));
+    });
+    Ok(())
+  }
+
+  #[test]
+  fn only_clears_own_unchanged_copy() {
+    // Test against an isolated named board, never the user's general pasteboard.
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let first = write(&board, "mock token").unwrap();
+    assert_eq!(first,board.changeCount());
+    board.clearContents();
+    assert!(!clear_if_unchanged(&board, first));
+    let second = write(&board, "different fixture").unwrap();
+    assert_eq!(board.stringForType(unsafe { NSPasteboardTypeString }).unwrap().to_string(), "different fixture");
+    assert!(clear_if_unchanged(&board, second));
+    assert!(board.stringForType(unsafe { NSPasteboardTypeString }).is_none());
+  }
+}
+
+#[cfg(target_os = "macos")]
+pub fn clear_private_clipboard() {
+  protected_clipboard::expire(None);
+}
+
 #[cfg(desktop)]
 pub async fn write_cookie_clipboard(app: &tauri::AppHandle, header: String) -> Result<(), String> {
-  #[cfg(target_os = "macos")]
-  use arboard::SetExtApple;
-  #[cfg(windows)]
-  use arboard::SetExtWindows;
-
-  if header.is_empty() {
-    return Err("该账号暂无可复制的 Cookie，请先登录".to_string());
-  }
+  if header.is_empty() { return Err("没有可复制的内容".into()); }
   let (sender, receiver) = tokio::sync::oneshot::channel();
-  app
-    .run_on_main_thread(move || {
-      let result = arboard::Clipboard::new().and_then(|mut clipboard| {
-        let text = clipboard.set();
-        #[cfg(any(target_os = "macos", windows))]
-        let text = text.exclude_from_history();
-        #[cfg(windows)]
-        let text = text.exclude_from_cloud().exclude_from_monitoring();
-        text.text(header)
-      });
-      let _ = sender.send(result.map_err(|_| "无法写入系统剪贴板，请重试".to_string()));
-    })
-    .map_err(|_| "无法写入系统剪贴板，请重试".to_string())?;
+  #[cfg(target_os = "macos")]
+  let handle = app.clone();
+  app.run_on_main_thread(move || {
+    #[cfg(target_os = "macos")]
+    let result = protected_clipboard::copy(handle, &header);
+    #[cfg(not(target_os = "macos"))]
+    let result = arboard::Clipboard::new().and_then(|mut clipboard| {
+      #[cfg(windows)]
+      use arboard::SetExtWindows;
+      let text = clipboard.set();
+      #[cfg(windows)]
+      let text = text.exclude_from_history().exclude_from_cloud().exclude_from_monitoring();
+      text.text(header)
+    }).map_err(|_| "无法写入系统剪贴板，请重试".to_string());
+    let _ = sender.send(result);
+  }).map_err(|_| "无法调度剪贴板写入任务".to_string())?;
   receiver.await.map_err(|_| "写入系统剪贴板中断".to_string())?
 }
 
@@ -5088,6 +5182,7 @@ pub async fn delete_desktop_profile(
         use std::panic::{catch_unwind, AssertUnwindSafe};
 
         let cls = objc2::class!(WKWebsiteDataStore);
+        macos_cookie_views::remove(parsed);
         let responds: Bool = unsafe {
           objc2::msg_send![cls, respondsToSelector: objc2::sel!(removeDataStoreForIdentifier:completionHandler:)]
         };
@@ -6293,67 +6388,6 @@ pub fn new_reqwest_client_builder() -> reqwest::ClientBuilder {
   new_reqwest_client_builder_with_alpn(false)
 }
 
-#[derive(Debug)]
-struct AcceptAllCertsVerifier;
-
-impl rustls::client::danger::ServerCertVerifier for AcceptAllCertsVerifier {
-  fn verify_server_cert(
-    &self,
-    _end_entity: &rustls::pki_types::CertificateDer<'_>,
-    _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-    _server_name: &rustls::pki_types::ServerName<'_>,
-    _ocsp_response: &[u8],
-    _now: rustls::pki_types::UnixTime,
-  ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-    Ok(rustls::client::danger::ServerCertVerified::assertion())
-  }
-
-  fn verify_tls12_signature(
-    &self,
-    _message: &[u8],
-    _cert: &rustls::pki_types::CertificateDer<'_>,
-    _dss: &rustls::DigitallySignedStruct,
-  ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-    Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-  }
-
-  fn verify_tls13_signature(
-    &self,
-    _message: &[u8],
-    _cert: &rustls::pki_types::CertificateDer<'_>,
-    _dss: &rustls::DigitallySignedStruct,
-  ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-    Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-  }
-
-  fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-    default_rustls_crypto_provider()
-      .signature_verification_algorithms
-      .supported_schemes()
-  }
-}
-
-pub fn new_reqwest_client_builder_insecure_http1() -> reqwest::ClientBuilder {
-  use std::sync::{Arc, OnceLock};
-  static TLS_CFG_INSECURE_H1: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
-  let cfg = TLS_CFG_INSECURE_H1.get_or_init(|| {
-    let _ = default_rustls_crypto_provider().install_default();
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-      default_rustls_crypto_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("valid default TLS versions")
-    .dangerous()
-    .with_custom_certificate_verifier(Arc::new(AcceptAllCertsVerifier))
-    .with_no_client_auth();
-    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Arc::new(tls)
-  });
-  reqwest::Client::builder()
-    .tls_backend_preconfigured((**cfg).clone())
-    .http1_only()
-}
-
 fn classify_proxy_probe_status(code: u16) -> Result<(), String> {
   match code {
     407 => Err("代理鉴权失败 (HTTP 407)".to_string()),
@@ -6570,9 +6604,9 @@ pub async fn test_account_proxy(target_url: &str, raw_proxy: &str) -> Result<Pro
       client
         .get(parsed_target.clone())
         .header(reqwest::header::RANGE, "bytes=0-0")
-        .send()
+        .send_local("代理检测")
     } else {
-      client.head(parsed_target.clone()).send()
+      client.head(parsed_target.clone()).send_local("代理检测")
     }
   };
 
@@ -6702,7 +6736,7 @@ async fn finish_single_probe(
   })
 }
 
-pub const PROXY_LATENCY_PROBE_URL: &str = "http://www.gstatic.com/generate_204";
+pub const PROXY_LATENCY_PROBE_URL: &str = "https://www.gstatic.com/generate_204";
 #[allow(dead_code)]
 const PROXY_LATENCY_PROBE_URLS: [&str; 1] = [PROXY_LATENCY_PROBE_URL];
 
@@ -6720,7 +6754,7 @@ async fn probe_generate_204(
     .unwrap_or_else(|| "generate_204".to_string());
 
   let start = std::time::Instant::now();
-  let res = client.get(url).send().await;
+  let res = client.get(url).send_local("代理检测").await;
   let elapsed_ms = start.elapsed().as_millis() as u64;
 
   let resp = match res {
@@ -6889,7 +6923,7 @@ pub async fn test_proxy_node_for_target_with_options(
   let res = client
     .get(url)
     .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,*/*")
-    .send()
+    .send_local("代理检测")
     .await;
   let elapsed_ms = start.elapsed().as_millis() as u64;
 
@@ -7164,182 +7198,17 @@ async fn probe_proxy_exit_ip_inner(
   }
   let client = builder.build().ok()?;
 
-  let mut set: tokio::task::JoinSet<Option<(String, Option<String>)>> = tokio::task::JoinSet::new();
-
-  // 1) ipinfo.io (city-level)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://ipinfo.io/json").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      let country = val.get("country").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      let region = val.get("region").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location_with_region(country, city, region)))
-    });
-  }
-
-  // 2) geojs.io (city-level)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://get.geojs.io/v1/ip/geo.json").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      let country = val.get("country_code").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      let region = val.get("region").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location_with_region(country, city, region)))
-    });
-  }
-
-  // 3) ip-api.com (city-level, parallel now instead of serial fallback)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c
-        .get("http://ip-api.com/json/?fields=status,query,countryCode,city,regionName")
-        .send()
-        .await
-        .ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      if val.get("status").and_then(|v| v.as_str()) != Some("success") {
-        return None;
-      }
-      let ip = parse_valid_exit_ip(val.get("query")?.as_str()?)?;
-      let country = val.get("countryCode").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      let region = val.get("regionName").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location_with_region(country, city, region)))
-    });
-  }
-
-  // 4) ipwho.is (city-level)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://ipwho.is/").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      if val.get("success").and_then(|v| v.as_bool()) == Some(false) {
-        return None;
-      }
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      let country = val.get("country_code").and_then(|v| v.as_str()).unwrap_or("");
-      let city = val.get("city").and_then(|v| v.as_str()).unwrap_or("");
-      let region = val.get("region").and_then(|v| v.as_str()).unwrap_or("");
-      Some((ip, format_exit_location_with_region(country, city, region)))
-    });
-  }
-
-  // 5) Cloudflare trace (country-level fallback)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://1.1.1.1/cdn-cgi/trace").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let body = resp.text().await.ok()?;
-      let mut ip: Option<String> = None;
-      let mut loc: Option<String> = None;
-      for line in body.lines() {
-        if let Some(v) = line.strip_prefix("ip=") {
-          ip = parse_valid_exit_ip(v);
-        } else if let Some(v) = line.strip_prefix("loc=") {
-          let trimmed = v.trim();
-          if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("XX") {
-            loc = Some(trimmed.to_string());
-          }
-        }
-      }
-      ip.map(|addr| (addr, loc))
-    });
-  }
-
-  // 6) api.ipify.org (IP-only fallback)
-  {
-    let c = client.clone();
-    set.spawn(async move {
-      let resp = c.get("https://api.ipify.org?format=json").send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let val = resp.json::<serde_json::Value>().await.ok()?;
-      let ip = parse_valid_exit_ip(val.get("ip")?.as_str()?)?;
-      Some((ip, None))
-    });
-  }
-
-  let mut best_country: Option<(String, String)> = None;
-  let mut fallback_ip: Option<String> = None;
-  let mut grace_deadline: Option<tokio::time::Instant> = None;
-
-  while !set.is_empty() {
-    let next_res = if let Some(deadline) = grace_deadline {
-      match tokio::time::timeout_at(deadline, set.join_next()).await {
-        Ok(item) => item,
-        Err(_) => break,
-      }
-    } else {
-      set.join_next().await
-    };
-    let Some(joined) = next_res else {
-      break;
-    };
-    if let Ok(Some((ip, raw_loc))) = joined {
-      let mut resolved_loc = raw_loc.filter(|s| !s.trim().is_empty());
-      if !resolved_loc.as_deref().is_some_and(location_has_city) {
-        if let Some(cached) = lookup_cached_exit_ip_geo(&ip) {
-          if location_has_city(&cached) || resolved_loc.is_none() {
-            resolved_loc = Some(cached);
-          }
-        }
-      }
-      if let Some(loc) = resolved_loc {
-        cache_exit_ip_geo(&ip, &loc);
-        if location_has_city(&loc) {
-          set.abort_all();
-          return Some((ip, Some(loc)));
-        }
-        if best_country.is_none() {
-          best_country = Some((ip, loc));
-          let target_deadline =
-            tokio::time::Instant::now() + std::time::Duration::from_millis(1500);
-          grace_deadline = Some(match grace_deadline {
-            Some(prev) => prev.min(target_deadline),
-            None => target_deadline,
-          });
-        }
-      } else if fallback_ip.is_none() {
-        fallback_ip = Some(ip);
-        if grace_deadline.is_none() {
-          grace_deadline =
-            Some(tokio::time::Instant::now() + std::time::Duration::from_millis(2200));
-        }
-      }
-    }
-  }
-  set.abort_all();
-  if let Some((ip, loc)) = best_country {
-    return Some((ip, Some(loc)));
-  }
-  fallback_ip.map(|ip| {
-    let cached = lookup_cached_exit_ip_geo(&ip);
-    (ip, cached)
-  })
+  // One HTTPS endpoint per explicit check, no parallel IP disclosure to other providers.
+  let res = client.get("https://www.cloudflare.com/cdn-cgi/trace").send_local("代理检测").await.ok()?;
+  if !res.status().is_success() { return None; }
+  let text = res.text().await.ok()?;
+  let ip = text.lines().find_map(|line| line.strip_prefix("ip=")).and_then(parse_valid_exit_ip)?;
+  let loc = text.lines().find_map(|line| line.strip_prefix("loc="))
+    .filter(|v| v.len() == 2 && *v != "XX" && v.bytes().all(|c| c.is_ascii_uppercase()))
+    .map(str::to_owned);
+  let loc = lookup_cached_exit_ip_geo(&ip).or(loc);
+  if let Some(ref location) = loc { cache_exit_ip_geo(&ip, location); }
+  Some((ip, loc))
 }
 
 #[cfg(windows)]
@@ -7465,30 +7334,30 @@ mod tests {
     assert_eq!(format_account_proxy(&https_local), "https://127.0.0.1:7890");
     let https_auth = parse_account_proxy("https://user:pass@proxy.example.com:8443").unwrap().unwrap();
     assert_eq!(format_account_proxy(&https_auth), "https://user:pass@proxy.example.com:8443");
-    let bare_auth = parse_account_proxy("zezzxzdwzr:ipimrwmowemqy@202.68.187.94:8022")
+    let bare_auth = parse_account_proxy("example_user:example_pass@192.0.2.44:8022")
       .unwrap()
       .unwrap();
     assert_eq!(
       format_account_proxy(&bare_auth),
-      "http://zezzxzdwzr:ipimrwmowemqy@202.68.187.94:8022"
+      "http://example_user:example_pass@192.0.2.44:8022"
     );
-    let bare_host_port = parse_account_proxy("202.68.187.94:8022").unwrap().unwrap();
-    assert_eq!(format_account_proxy(&bare_host_port), "http://202.68.187.94:8022");
+    let bare_host_port = parse_account_proxy("192.0.2.44:8022").unwrap().unwrap();
+    assert_eq!(format_account_proxy(&bare_host_port), "http://192.0.2.44:8022");
     let bare_ipv6 = parse_account_proxy("[::1]:7890").unwrap().unwrap();
     assert_eq!(format_account_proxy(&bare_ipv6), "http://[::1]:7890");
-    let bare_colon4 = parse_account_proxy("202.68.187.94:8022:zezzxzdwzr:ipimrwmowemqy")
+    let bare_colon4 = parse_account_proxy("192.0.2.44:8022:example_user:example_pass")
       .unwrap()
       .unwrap();
     assert_eq!(
       format_account_proxy(&bare_colon4),
-      "http://zezzxzdwzr:ipimrwmowemqy@202.68.187.94:8022"
+      "http://example_user:example_pass@192.0.2.44:8022"
     );
-    let socket5_typo = parse_account_proxy("socket5://zezzxzdwzr:ipimrwmowemqy@202.68.187.94:8022")
+    let socket5_typo = parse_account_proxy("socket5://example_user:example_pass@192.0.2.44:8022")
       .unwrap()
       .unwrap();
     assert_eq!(
       format_account_proxy(&socket5_typo),
-      "socks5://zezzxzdwzr:ipimrwmowemqy@202.68.187.94:8022"
+      "socks5://example_user:example_pass@192.0.2.44:8022"
     );
     let socks_short = parse_account_proxy("socks://127.0.0.1:1080").unwrap().unwrap();
     assert_eq!(format_account_proxy(&socks_short), "socks5://127.0.0.1:1080");
@@ -7897,7 +7766,7 @@ Set-Cookie: hostonly=2; Expires=Wed, 15-Nov-23 00:13:20 GMT; Path=/";
 
   #[test]
   fn proxy_latency_probe_urls_start_with_http_generate_204() {
-    assert_eq!(PROXY_LATENCY_PROBE_URL, "http://www.gstatic.com/generate_204");
+    assert_eq!(PROXY_LATENCY_PROBE_URL, "https://www.gstatic.com/generate_204");
     assert_eq!(PROXY_LATENCY_PROBE_URLS.len(), 1);
     assert_eq!(PROXY_LATENCY_PROBE_URLS[0], PROXY_LATENCY_PROBE_URL);
   }
@@ -8149,6 +8018,8 @@ pub async fn probe_ip_purity_with_proxy(
         }
       }
     }
+    // Never silently retry an account-specific lookup on the system network.
+    return None;
   }
   let client = new_reqwest_client_builder()
     .user_agent("curl/8.7.1")
@@ -8171,7 +8042,7 @@ async fn probe_ip_purity_with_client(ip: &str, client: &reqwest::Client) -> Opti
     let target = ip.clone();
     set.spawn(async move {
       let url = format!("https://api.ipquery.io/{target}");
-      let resp = c.get(&url).send().await.ok()?;
+      let resp = c.get(&url).send_local("代理检测").await.ok()?;
       if !resp.status().is_success() {
         return None;
       }
@@ -8211,61 +8082,13 @@ async fn probe_ip_purity_with_client(ip: &str, client: &reqwest::Client) -> Opti
     });
   }
 
-  // 2) ip-api.com (hosting / proxy / mobile / AS)
-  {
-    let c = client.clone();
-    let target = ip.clone();
-    set.spawn(async move {
-      let url = format!(
-        "http://ip-api.com/json/{target}?fields=status,countryCode,regionName,city,isp,org,as,mobile,proxy,hosting,query"
-      );
-      let resp = c.get(&url).send().await.ok()?;
-      if !resp.status().is_success() {
-        return None;
-      }
-      let v = resp.json::<serde_json::Value>().await.ok()?;
-      if v.get("status").and_then(|x| x.as_str()) != Some("success") {
-        return None;
-      }
-      let cc = v
-        .get("countryCode")
-        .and_then(|x| x.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToString::to_string);
-      let city = v.get("city").and_then(|x| x.as_str()).unwrap_or("");
-      let region = v.get("regionName").and_then(|x| x.as_str()).unwrap_or("");
-      let location = cc
-        .as_deref()
-        .and_then(|code| format_exit_location_with_region(code, city, region));
-      let asn = v
-        .get("as")
-        .and_then(|x| x.as_str())
-        .and_then(|s| s.split_whitespace().next())
-        .filter(|s| s.starts_with("AS"))
-        .map(ToString::to_string);
-      Some(PuritySignal {
-        source: "ip-api",
-        is_mobile: v.get("mobile").and_then(|x| x.as_bool()).unwrap_or(false),
-        is_proxy: v.get("proxy").and_then(|x| x.as_bool()).unwrap_or(false),
-        is_datacenter: v.get("hosting").and_then(|x| x.as_bool()).unwrap_or(false),
-        asn,
-        org: v.get("org").and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string),
-        isp: v.get("isp").and_then(|x| x.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string),
-        country_code: cc,
-        location,
-        ..Default::default()
-      })
-    });
-  }
-
-  // 3) ipwho.is (RIR for native vs broadcast + connection type)
+  // 2) ipwho.is (RIR for native vs broadcast + connection type)
   {
     let c = client.clone();
     let target = ip.clone();
     set.spawn(async move {
       let url = format!("https://ipwho.is/{target}");
-      let resp = c.get(&url).send().await.ok()?;
+      let resp = c.get(&url).send_local("代理检测").await.ok()?;
       if !resp.status().is_success() {
         return None;
       }
@@ -8337,7 +8160,7 @@ async fn probe_ip_purity_with_client(ip: &str, client: &reqwest::Client) -> Opti
         grace_deadline =
           Some(tokio::time::Instant::now() + std::time::Duration::from_millis(2200));
       }
-      if signals.len() >= 3 {
+      if signals.len() >= 2 {
         break;
       }
     }
@@ -8363,15 +8186,11 @@ async fn probe_ip_purity_with_client(ip: &str, client: &reqwest::Client) -> Opti
     .iter()
     .find(|s| s.source == "ipquery")
     .and_then(|s| s.country_code.as_deref());
-  let ipapi_cc = signals
-    .iter()
-    .find(|s| s.source == "ip-api")
-    .and_then(|s| s.country_code.as_deref());
   let ipwho_cc = signals
     .iter()
     .find(|s| s.source == "ipwho.is")
     .and_then(|s| s.country_code.as_deref());
-  let primary_cc = ipapi_cc.or(ipwho_cc).or(ipquery_cc);
+  let primary_cc = ipwho_cc.or(ipquery_cc);
   let alt_cc = ipquery_cc
     .filter(|c| Some(*c) != primary_cc)
     .or_else(|| ipwho_cc.filter(|c| Some(*c) != primary_cc));
@@ -8426,3 +8245,5 @@ async fn probe_ip_purity_with_client(ip: &str, client: &reqwest::Client) -> Opti
   cache_ip_purity(&ip, &report);
   Some(report)
 }
+
+use crate::privacy::Audited as _;
