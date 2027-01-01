@@ -1,0 +1,64 @@
+.brain-confirm {
+  width: min(460px, calc(100vw - 36px));
+  max-height: calc(100vh - 48px);
+  padding: 22px;
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--list-bg);
+  color: var(--text-main);
+  box-shadow: 0 14px 48px #0002;
+  overflow-wrap: anywhere;
+}
+.brain-confirm::backdrop { background: rgba(0, 0, 0, .36); }
+.brain-confirm header { color: var(--primary); font-size: 13px; font-weight: 500; }
+.brain-confirm h2 { font-size: 17px; font-weight: 600; margin: 9px 0 12px; }
+.brain-confirm pre {
+  max-height: 36vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  font-size: 14px; line-height: 1.55;
+  font-family: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+  background: var(--stage-bg);
+}
+.brain-confirm p { margin-top: 10px; color: var(--text-sub); font-size: 12px; line-height: 1.55; }
+.brain-confirm footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 18px; }
+.brain-confirm button, .brain-entry button {
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 13px;
+  background: var(--list-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-main);
+  cursor: pointer;
+}
+.brain-confirm button:hover, .brain-entry button:hover { background: var(--card-hover); }
+.brain-confirm .accept, .brain-entry .brain-chat { background: var(--primary-fill); border-color: transparent; color: white; }
+.brain-confirm .accept:hover, .brain-entry .brain-chat:hover { background: var(--primary-hover); }
+.brain-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.brain-entry > div { flex: 1; min-width: 150px; overflow-wrap: anywhere; }
+.brain-entry small { display: block; color: var(--text-sub); margin-top: 4px; }
+.brain-runtime {
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+@container stage (max-width: 580px) {
+  .wx-group-hdr-ops { flex-wrap: wrap; max-width: 100%; }
+  .brain-runtime { overflow: hidden; text-overflow: ellipsis; }
+}

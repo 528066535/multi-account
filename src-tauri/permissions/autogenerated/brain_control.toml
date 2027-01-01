@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-brain-control"
+description = "Enables the brain_control command without any pre-configured scope."
+commands.allow = ["brain_control"]
+
+[[permission]]
+identifier = "deny-brain-control"
+description = "Denies the brain_control command without any pre-configured scope."
+commands.deny = ["brain_control"]

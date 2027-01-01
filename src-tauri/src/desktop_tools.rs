@@ -75,6 +75,12 @@ pub fn reset_emergency_stop() {
 }
 
 pub fn trigger_emergency_stop() {
+  #[cfg(desktop)]
+  crate::session_manager::codex_brain::stop_all();
+  cancel_legacy_actions();
+}
+
+pub fn cancel_legacy_actions() {
   DESKTOP_STOP_FLAG.store(true, Ordering::SeqCst);
   #[cfg(target_os = "macos")]
   crate::protocol_muse::mac_files::stop_all();
@@ -3304,21 +3310,20 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     .map_err(|e| format!("桌面工具执行异常: {e}"))?
   }
 
-  pub async fn execute_desktop_tool_with_caller(
-    name: &str,
-    args: &Value,
-    settings: &ComputerUseSettings,
-    caller: Option<&str>,
-  ) -> Result<DesktopToolOutput, String> {
-    if is_emergency_stopped() {
-      return Err("已触发急停，中止执行".to_string());
-    }
-    if !needs_global_queue(name, settings) {
-      return run_desktop_tool_inner(name, args, settings).await;
-    }
+  // Short native actions and multi-step Codex turns share a single desktop.
+  pub struct DesktopLease {
+    _active: ActiveSlotGuard,
+    _lock: tokio::sync::MutexGuard<'static, ()>,
+  }
+
+  pub async fn acquire_desktop_lease(
+    name: &str, caller: Option<&str>,
+  ) -> Result<DesktopLease, String> {
     let q = global_queue();
     let ticket = WaitingTicket::enter(q);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(45);
+    let lock = q.mutex.lock();
+    tokio::pin!(lock);
     let _lock_guard = loop {
       if is_emergency_stopped() {
         return Err("已触发急停，中止执行".to_string());
@@ -3331,13 +3336,32 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
         );
       }
       let step = (deadline - now).min(Duration::from_millis(250));
-      match tokio::time::timeout(step, q.mutex.lock()).await {
+      match tokio::time::timeout(step, lock.as_mut()).await {
         Ok(guard) => break guard,
         Err(_) => continue,
       }
     };
     drop(ticket);
-    let _active_guard = ActiveSlotGuard::enter(q, name, caller);
+    if is_emergency_stopped() { return Err("已急停".into()); }
+    Ok(DesktopLease {
+      _active: ActiveSlotGuard::enter(q, name, caller),
+      _lock: _lock_guard,
+    })
+  }
+
+  pub async fn execute_desktop_tool_with_caller(
+    name: &str,
+    args: &Value,
+    settings: &ComputerUseSettings,
+    caller: Option<&str>,
+  ) -> Result<DesktopToolOutput, String> {
+    if is_emergency_stopped() {
+      return Err("已触发急停，中止执行".to_string());
+    }
+    if !needs_global_queue(name, settings) {
+      return run_desktop_tool_inner(name, args, settings).await;
+    }
+    let _lease = acquire_desktop_lease(name, caller).await?;
     run_desktop_tool_inner(name, args, settings).await
   }
 
@@ -3353,6 +3377,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
 #[cfg(desktop)]
 pub use desktop_impl::{
   check_permissions, execute_desktop_tool, execute_desktop_tool_with_caller,
+  acquire_desktop_lease, DesktopLease,
   get_desktop_queue_status, open_permission_settings,
 };
 

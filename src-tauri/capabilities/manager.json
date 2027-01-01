@@ -178,6 +178,7 @@
     "allow-test-mcp-server",
     "allow-pick-local-attachment-files",
     "allow-muse-folder",
+    "allow-brain-control",
     "allow-stop-group-relay",
     "allow-open-muse-network-url",
     "allow-set-user-avatar",

@@ -6,6 +6,10 @@ Switch between AI accounts in one desktop window. Each Muse account can have its
 
 [@528066535](https://github.com/528066535) maintains this independent customization of [Diehao v0.10.0 by ldjx7](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.10.0). The Muse file integration has been tested on an Intel Mac. The source for other platforms remains available, but those builds have not been individually verified here.
 
+## Codex brain
+
+The local Codex member uses App Server for persistent per-topic sessions. Open **Brain & memory** to manage saved context and switch back to classic CLI. Approved tools can consult Muse accounts and control Mac windows through cua-driver 0.73.7. See the [setup and test guide in Chinese](docs/codex-brain.md).
+
 ## Share local files with Muse
 
 1. Enable local computer control in Settings. This global switch also affects other assistants that support computer control.

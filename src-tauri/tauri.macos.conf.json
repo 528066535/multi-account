@@ -1,0 +1,8 @@
+{
+  "build": {
+    "beforeBuildCommand": "node scripts/stage-cua-driver.mjs && npm run build"
+  },
+  "bundle": {
+    "resources": { "resources/cua-driver/": "cua-driver/" }
+  }
+}

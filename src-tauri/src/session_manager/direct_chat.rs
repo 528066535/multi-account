@@ -230,7 +230,7 @@ impl SessionManager {
     }
   }
 
-  fn is_local_usable_external_agent(store: &AccountsStoreFile, ext: &ExternalAgentRecord) -> bool {
+  pub(super) fn is_local_usable_external_agent(store: &AccountsStoreFile, ext: &ExternalAgentRecord) -> bool {
     if cfg!(not(desktop)) && ext.kind == ExternalAgentKind::LocalCli {
       return false;
     }
@@ -2698,6 +2698,15 @@ impl SessionManager {
           want_agent,
         );
       }
+      #[cfg(desktop)]
+      if key.provider_id.is_external()
+        && locked.store.cue_direct_chats[pos].active_topic_id.is_none()
+        && (external_agent.as_ref().is_some_and(codex_brain::is_codex)
+          || brain_targets.iter().any(|t| matches!(t, ResolvedBrainTarget::External(e) if codex_brain::is_codex(e))))
+      {
+        // Give the initial topic a stable identity before it can be archived or paged.
+        locked.store.cue_direct_chats[pos].active_topic_id = Some("initial".to_string());
+      }
       let bound_thread = locked.store.cue_direct_chats[pos].thread_url.clone();
       let last_remote_event_id = locked.store.cue_direct_chats[pos].last_remote_event_id.clone();
       let mut ctx_prompt = if key.provider_id.is_muse() || key.provider_id.is_external() {
@@ -3084,6 +3093,14 @@ impl SessionManager {
           } else {
             prompt_to_send.to_string()
           };
+          let server = {
+            let guard = mgr.inner.lock().await;
+            codex_brain::enabled(&guard.app_data_dir, ext)
+          };
+          if server {
+            return mgr.codex_turn(app_handle, ext, channel_key, assistant_msg_id, None,
+              &cli_prompt, attachments, prog_tx).await;
+          }
           crate::group_transport::execute_local_cli_turn(ext, &cli_prompt, move |partial| {
             let _ = prog_tx.send(partial);
           })
@@ -3444,7 +3461,7 @@ impl SessionManager {
         let total_targets = resolved_targets.len();
         let outcome_opt = tokio::select! {
           _ = &mut cancel_rx => {
-            crate::desktop_tools::trigger_emergency_stop();
+            crate::desktop_tools::cancel_legacy_actions();
             None
           }
           res = async {
@@ -3806,7 +3823,11 @@ impl SessionManager {
         let prompt_to_send = context_prompt.unwrap_or(content);
         let ext_res = tokio::select! {
           _ = &mut cancel_rx => {
-            crate::desktop_tools::trigger_emergency_stop();
+            // Cancelling a Codex turn drops its own driver lease and worker.
+            // Only the explicit emergency stop should interrupt other chats.
+            if ext.kind != ExternalAgentKind::LocalCli {
+              crate::desktop_tools::cancel_legacy_actions();
+            }
             None
           }
           res = Self::execute_external_target_once(
@@ -6493,6 +6514,23 @@ impl SessionManager {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let snap = {
       let mut locked = self.inner.lock().await;
+      #[cfg(desktop)]
+      if provider_id.is_external() {
+        let key = AccountKey { provider_id: provider_id.clone(), uuid: uuid.clone() };
+        let chat = locked.store.cue_direct_chats.iter().find(|c|
+          c.provider_id.as_ref()==Some(&provider_id) && c.account_uuid==uuid);
+        let topic = if topic_id == "__current__" {
+          Some(chat.and_then(|c| c.active_topic_id.as_deref()).unwrap_or("initial"))
+        } else {
+          chat.filter(|c| c.archived_topics.iter().any(|t|t.id==topic_id)).map(|_|topic_id)
+        };
+        if let Some(topic) = topic {
+          for agent in locked.store.external_agents.iter().filter(|e| codex_brain::is_codex(e)) {
+            let scope = codex_brain::direct_scope(&agent.id, &key, Some(topic));
+            crate::brain_memory::forget_prefix(&locked.app_data_dir, &scope)?;
+          }
+        }
+      }
       if let Some(chat) = locked.store.cue_direct_chats.iter_mut().find(|c| {
         c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &provider_id
           && c.account_uuid == uuid
@@ -6501,7 +6539,9 @@ impl SessionManager {
           chat.messages.clear();
           chat.thread_url = None;
           chat.last_remote_event_id = None;
-          chat.active_topic_id = None;
+          chat.active_topic_id = if provider_id.is_external() {
+            Some(format!("topic-{}", Uuid::new_v4().simple()))
+          } else { None };
           chat.active_topic_title = None;
         } else {
           chat.archived_topics.retain(|t| t.id != topic_id);

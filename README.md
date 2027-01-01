@@ -6,6 +6,10 @@
 
 本项目由 [@528066535](https://github.com/528066535) 独立维护，基于 [ldjx7 的叠号 v0.10.0](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.10.0) 修改。定制功能以 macOS 为主，已在 Intel Mac 上验证 Muse 文件读取。其他平台保留上游源码，未在本版逐一验证。
 
+## Codex 主脑
+
+打开「大脑 → 主脑与记忆」可查看 App Server 状态，管理话题与长期记忆。主脑可以在确认后向指定 Muse 提问，或通过 Mac 后台驱动操作窗口。参见[配置与使用示例](docs/codex-brain.md)。
+
 ## 在 Muse 中使用本机文件
 
 1. 在「设置 → 电脑控制」中开启本机控制。这个总开关也会影响其他支持电脑控制的助手。
