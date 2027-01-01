@@ -124,6 +124,8 @@ pub fn resolve_pending_desktop_approval(approval_id: &str, decision: &str) -> bo
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(not(desktop), allow(dead_code))]
 struct DesktopChatSession {
+  #[cfg(target_os = "macos")]
+  observation_scope: Option<uuid::Uuid>,
   step: u8,
   allow_gui: bool,
   allow_high_risk: bool,
@@ -150,6 +152,14 @@ pub fn reset_chat_desktop_session(chat_key: &str) {
   if let Ok(mut map) = chat_sessions().lock() {
     map.insert(chat_key.to_string(), DesktopChatSession::default());
   }
+}
+
+#[cfg(target_os = "macos")]
+pub fn observation_scope(chat_key: &str, member: &str) -> Option<String> {
+  let mut map = chat_sessions().lock().ok()?;
+  let entry = map.entry(chat_key.to_owned()).or_default();
+  let id = entry.observation_scope.get_or_insert_with(uuid::Uuid::new_v4);
+  Some(format!("{member}:{id}:{chat_key}"))
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
@@ -297,7 +307,9 @@ pub fn build_webview_desktop_bridge_js(
   local_os: Option<&str>,
   remote_hosts: &[(String, String, String)],
   is_desktop: bool,
+  window_hint: Option<&str>,
 ) -> String {
+  let window_hint = serde_json::to_string(&window_hint).unwrap_or_else(|_| "null".into());
   let mut host_items: Vec<Value> = Vec::new();
   if let Some(os) = local_os {
     host_items.push(json!({ "id": "__local__", "name": "本机", "platform": os }));
@@ -323,7 +335,9 @@ pub fn build_webview_desktop_bridge_js(
     try {{ pageProto = String(window.location && window.location.protocol || '').toLowerCase(); }} catch (_) {{}}
     if (pageProto !== 'http:' && pageProto !== 'https:') return;
     var hosts = {hosts_json};
-    var protocolHint = {protocol_json};
+    var windowHint = {window_hint};
+    var museWindows = !!windowHint && pageProto === 'https:' && /^(www\.)?muse\.ai$/i.test(location.hostname);
+    var protocolHint = museWindows ? windowHint : {protocol_json};
     var isDesktop = {desktop_flag};
     window.__diehaoDesktopHosts = hosts;
     window.__diehaoDesktopProtocolHint = protocolHint;
@@ -332,7 +346,7 @@ pub fn build_webview_desktop_bridge_js(
       return;
     }}
 
-    var TOOL_RE = /^desktop_(ui_tree|screenshot|mouse|keyboard|clipboard|open|file|send_file|shell|browser)$/i;
+    var TOOL_RE = /^desktop_(window|ui_tree|screenshot|mouse|keyboard|clipboard|open|file|send_file|shell|browser)$/i;
     var READ_ONLY_TOOLS = new Set(['desktop_ui_tree', 'desktop_screenshot', 'desktop_browser']);
     var RESULT_MARKERS = ['[本机桌面控制执行结果]', '[远程电脑执行结果]'];
     var pendingRequests = new Map();
@@ -346,6 +360,38 @@ pub fn build_webview_desktop_bridge_js(
     var baselineUntil = Date.now() + 2500;
     var loadedStorageKey = '';
     var reqSeq = 0;
+    // Automatic web control starts only with a trusted badge click followed
+    // by a trusted send. Never put the per-view key in the draft or storage.
+    var windowDraft = null;
+    var windowTask = null;
+    function clearWindowTask() {{
+      windowDraft = null;
+      windowTask = null;
+    }}
+    function userSend(e) {{
+      if (!museWindows || !e.isTrusted) return;
+      var inp = findChatInput();
+      if (!inp) return;
+      if (e.type === 'keydown') {{
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || !inp.contains(e.target)) return;
+      }} else {{
+        var send = findSendButton(inp);
+        if (!send || !send.contains(e.target)) return;
+      }}
+      var message = (inp.value || inp.innerText || inp.textContent || '').trim();
+      if (!message) return;
+      var now = Date.now();
+      var requested = windowDraft && windowDraft.href === location.href && now < windowDraft.until
+        && message.includes('[叠号 · Mac 后台窗口控制]');
+      clearWindowTask();
+      if (requested) windowTask = {{ href:location.href, until:now + 10 * 60 * 1000 }};
+    }}
+    if (museWindows) {{
+      document.addEventListener('click', userSend, true);
+      document.addEventListener('keydown', userSend, true);
+      window.addEventListener('pagehide', clearWindowTask);
+      window.addEventListener('popstate', clearWindowTask);
+    }}
 
     function getStorageKey() {{
       var p = '';
@@ -390,6 +436,7 @@ pub fn build_webview_desktop_bridge_js(
       var curHref = '';
       try {{ curHref = String(window.location && window.location.href || ''); }} catch (_) {{}}
       if (curHref && curHref !== lastHref) {{
+        clearWindowTask();
         lastHref = curHref;
         baselineUntil = Date.now() + 2500;
       }}
@@ -486,7 +533,7 @@ pub fn build_webview_desktop_bridge_js(
           var item = arr[j];
           if (!item || typeof item !== 'object') return null;
           var tool = String(item.tool || item.name || '').trim();
-          if (!TOOL_RE.test(tool)) return null;
+          if (!TOOL_RE.test(tool) || (tool === 'desktop_window' && !museWindows)) return null;
         }}
         return {{ rawJson: candidate, items: arr }};
       }} catch (_) {{
@@ -524,11 +571,12 @@ pub fn build_webview_desktop_bridge_js(
       return btoa(utf8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }}
 
-    function postToNative(requestId, rawJson, approved) {{
+    function postToNative(requestId, rawJson, approved, scopedWindow) {{
       if (isDesktop) {{
         try {{
           var url = 'diehao-desktop://action?id=' + encodeURIComponent(requestId)
             + '&approved=' + (approved ? '1' : '0')
+            + (scopedWindow ? '&windowTask=__DIEHAO_WINDOW_TASK__' : '')
             + '&payload=' + encodeURIComponent(toUrlSafeB64(rawJson));
           window.location.href = url;
           return true;
@@ -585,8 +633,11 @@ pub fn build_webview_desktop_bridge_js(
       var span = document.createElement('span');
       span.textContent = (isDesktop ? '💻 正在本机执行：' : '💻 正在远程电脑执行：') + formatBatchSummary(info.items) + ' …';
       card.appendChild(span);
-      pendingRequests.set(reqId, {{ el: el, card: card, info: info, fp: fp }});
-      if (!postToNative(reqId, info.rawJson, approved)) {{
+      pendingRequests.set(reqId, {{ el: el, card: card, info: info, fp: fp, href: location.href }});
+      var scopedWindow = museWindows && windowTask && !isManual && windowTask.href === location.href
+        && Date.now() < windowTask.until && info.items.length === 1
+        && (info.items[0].tool || info.items[0].name) === 'desktop_window';
+      if (!postToNative(reqId, info.rawJson, approved, scopedWindow)) {{
         pendingRequests.delete(reqId);
         inFlightJson.delete(info.rawJson);
         card.textContent = '❌ 无法连接叠号原生控制桥';
@@ -744,10 +795,13 @@ pub fn build_webview_desktop_bridge_js(
       return null;
     }}
 
-    function fillAndSubmitReply(text) {{
+    function fillAndSubmitReply(text, isWindow) {{
       var inp = findChatInput();
-      if (!inp || !fillInputElement(inp, text)) return false;
+      var href = location.href;
+      if (!inp || (isWindow && (inp.value || inp.textContent || '').trim()) || !fillInputElement(inp, text)) return false;
       setTimeout(function() {{
+        if (!inp.isConnected || href !== location.href) return;
+        if (isWindow && (inp.value || inp.innerText || inp.textContent || '').trim() !== text.trim()) return;
         var btn = findSendButton(inp);
         if (btn && !btn.disabled) {{
           btn.click();
@@ -759,6 +813,7 @@ pub fn build_webview_desktop_bridge_js(
     }}
 
     window.__diehaoOnDesktopResult = function(requestId, res) {{
+      syncRouteBaseline();
       var entry = pendingRequests.get(requestId);
       pendingRequests.delete(requestId);
       if (entry && entry.info && entry.info.rawJson) {{
@@ -773,6 +828,8 @@ pub fn build_webview_desktop_bridge_js(
       var ok = !!(res && res.ok);
       var hostName = (res && res.hostName) ? String(res.hostName) : (isDesktop ? '本机' : '远程电脑');
       if (entry && entry.card) {{
+        var isWindow = entry.info.items.some(function(item) {{ return (item.tool || item.name) === 'desktop_window'; }});
+        if (isWindow && (entry.href !== location.href || !entry.card.isConnected)) return;
         var card = entry.card;
         card.innerHTML = '';
         card.style.borderColor = ok ? 'rgba(22,163,74,0.45)' : 'rgba(220,38,38,0.45)';
@@ -785,7 +842,8 @@ pub fn build_webview_desktop_bridge_js(
         pre.style.cssText = 'margin:4px 0;padding:6px;border-radius:6px;background:rgba(15,23,42,0.06);white-space:pre-wrap;word-break:break-word;max-height:140px;overflow:auto;font-size:11px;';
         pre.textContent = summary;
         card.appendChild(pre);
-        var autoFilled = fillAndSubmitReply(summary);
+        if (isWindow && !ok) {{ clearWindowTask(); return; }}
+        var autoFilled = fillAndSubmitReply(summary, isWindow);
         var tip = document.createElement('div');
         tip.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:4px;';
         var statusTxt = document.createElement('span');
@@ -805,20 +863,39 @@ pub fn build_webview_desktop_bridge_js(
     function ensureBadge() {{
       var olds = document.querySelectorAll('[data-dh-pill]');
       for (var oi = 0; oi < olds.length; oi++) olds[oi].remove();
+      if (!museWindows || !document.body || !window.__diehaoDesktopHosts.some(function(h) {{ return h.id === '__local__'; }})) return;
+      var badge = document.createElement('button');
+      badge.setAttribute('data-dh-pill','window');
+      badge.type = 'button';
+      badge.textContent = '后台操作';
+      badge.title = '把 Mac 窗口操作说明加入草稿，检查后再发送';
+      badge.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:2147483640;cursor:pointer;font:12px -apple-system,sans-serif;color:#087a40;background:#ecfaf1;border:1px solid #c8ead5;border-radius:7px;padding:5px 9px;box-shadow:0 1px 5px #0001';
+      badge.onclick = function(e) {{
+        e.preventDefault(); e.stopPropagation();
+        if (!e.isTrusted) return;
+        syncRouteBaseline();
+        clearWindowTask();
+        var ok = window.__diehaoInjectProtocolHint();
+        if (ok) windowDraft = {{ href:location.href, until:Date.now() + 10 * 60 * 1000 }};
+        badge.textContent = ok ? '已填入草稿' : '请先打开聊天';
+        setTimeout(function() {{ badge.textContent = '后台操作'; }}, 2200);
+      }};
+      document.body.appendChild(badge);
     }}
 
     window.__diehaoInjectProtocolHint = function() {{
       var inp = findChatInput();
       if (!inp) return false;
       var curVal = (inp.value || inp.textContent || '').trim();
+      if (museWindows && curVal.includes('[叠号 · Mac 后台窗口控制]')) return true;
       var combined = window.__diehaoDesktopProtocolHint + (curVal ? ('\n\n我的指令：' + curVal) : '\n\n请先等待我描述具体要电脑做的事。');
-      fillInputElement(inp, combined);
-      return true;
+      return fillInputElement(inp, combined);
     }};
 
     window.__diehaoUpdateHosts = function(newHosts, newHint) {{
+      clearWindowTask();
       window.__diehaoDesktopHosts = newHosts || [];
-      if (typeof newHint === 'string') window.__diehaoDesktopProtocolHint = newHint;
+      if (typeof newHint === 'string') window.__diehaoDesktopProtocolHint = museWindows ? windowHint : newHint;
       ensureBadge();
       scanAll(true);
     }};
@@ -885,13 +962,14 @@ pub fn build_webview_desktop_bridge_js(
 
 #[cfg_attr(desktop, allow(dead_code))]
 pub fn build_mobile_webview_desktop_bridge_js(remote_hosts: &[(String, String, String)]) -> String {
-  build_webview_desktop_bridge_js(None, remote_hosts, false)
+  build_webview_desktop_bridge_js(None, remote_hosts, false, None)
 }
 
 fn is_known_desktop_tool(name: &str) -> bool {
   matches!(
     name,
-    "desktop_ui_tree"
+    "desktop_window"
+      | "desktop_ui_tree"
       | "desktop_screenshot"
       | "desktop_mouse"
       | "desktop_keyboard"
@@ -3552,7 +3630,7 @@ mod tests {
 
   #[test]
   fn webview_desktop_bridge_contains_rerender_and_history_dedup_guards() {
-    let js = build_webview_desktop_bridge_js(Some("macOS"), &[], true);
+    let js = build_webview_desktop_bridge_js(Some("macOS"), &[], true, None);
     assert!(js.contains("hasBridgeResultAfter"));
     assert!(js.contains("executedFingerprints"));
     assert!(js.contains("__dh_desktop_exec_v1:"));

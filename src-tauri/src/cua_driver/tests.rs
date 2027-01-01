@@ -155,3 +155,17 @@ async fn packaged_driver_handshake_and_stop() {
   assert!(daemon().is_none());
   assert!(!dir.exists());
 }
+
+#[test]
+fn window_actions_reject_another_muse_or_codex_observation() {
+  let snapshot = ("muse-a".to_string(), Snapshot { window: sample(), id: "latest".into(), secure: false });
+  let args = json!({"pid":1234,"window_id":77,"element_token":"latest:3"});
+  for caller in ["", "muse-b", "previous-turn"] {
+    let stale = owned_snapshot(Some(&snapshot), caller);
+    assert!(prepare_args("click", &args, Some(sample()), stale).is_err());
+  }
+  let current = owned_snapshot(Some(&snapshot), "muse-a");
+  let prepared = prepare_args("click", &args, Some(sample()), current).unwrap();
+  assert_eq!(prepared["delivery_mode"], "background");
+  assert!(prepared.get("window_id").is_none());
+}

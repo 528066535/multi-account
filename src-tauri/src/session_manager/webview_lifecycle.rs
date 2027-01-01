@@ -2132,6 +2132,9 @@ impl SessionManager {
     load_gen: Arc<AtomicU64>,
     desktop_bridge_js: &str,
   ) -> tauri::webview::WebviewBuilder<tauri::Wry> {
+    // Bind the web task to this view. Never treat the page's legacy
+    // "approved" bit as permission to run a background window action.
+    let window_task_key = Uuid::new_v4().simple().to_string();
     let alive_nav = Arc::clone(&alive_flag);
     let mgr_for_nav = Arc::clone(self);
     let app_for_nav = app.clone();
@@ -2233,7 +2236,7 @@ impl SessionManager {
     .initialization_script(BACKGROUND_RAF_INIT_JS)
     .initialization_script(crate::site_adapters::NET_HOOK_INIT_JS)
     .initialization_script(PROTOCOL_CAPTURE_INIT_JS)
-    .initialization_script(desktop_bridge_js.to_string())
+    .initialization_script(desktop_bridge_js.replace("__DIEHAO_WINDOW_TASK__", &window_task_key))
     .initialization_script(external_links_script);
 
     if key_for_load.provider_id.is_hark() {
@@ -2281,11 +2284,16 @@ impl SessionManager {
         use base64::Engine as _;
         let mut req_id = String::new();
         let mut approved = false;
+        let mut window_task = false;
         let mut payload_b64 = String::new();
         for (k, v) in url.query_pairs() {
           match k.as_ref() {
             "id" => req_id = v.into_owned(),
             "approved" => approved = v.as_ref() == "1" || v.as_ref() == "true",
+            "windowTask" => {
+              window_task = key_for_nav.provider_id.is_muse()
+                && crate::browser_bridge::constant_time_eq(&window_task_key, v.as_ref());
+            }
             "payload" => payload_b64 = v.into_owned(),
             _ => {}
           }
@@ -2301,7 +2309,7 @@ impl SessionManager {
               let wv_cb = wv_label_for_nav.clone();
               tauri::async_runtime::spawn(async move {
                 mgr_cb
-                  .handle_desktop_webview_action(&app_cb, key_cb, wv_cb, req_id, raw_json, approved)
+                  .handle_desktop_webview_action(&app_cb, key_cb, wv_cb, req_id, raw_json, approved, window_task)
                   .await;
               });
             }
@@ -2770,10 +2778,12 @@ impl SessionManager {
         } else {
           None
         };
+        #[cfg(target_os = "macos")]
+        let window_hint = key.provider_id.is_muse().then(muse_control::web_hint);
+        #[cfg(not(target_os = "macos"))]
+        let window_hint: Option<String> = None;
         let bridge_js = crate::desktop_tools::build_webview_desktop_bridge_js(
-          local_os,
-          &remote_hosts,
-          true,
+          local_os, &remote_hosts, true, window_hint.as_deref(),
         );
         (
           Self::resolve_account_effective_proxy(&locked.store, account)?,

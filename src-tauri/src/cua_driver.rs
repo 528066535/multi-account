@@ -61,7 +61,8 @@ struct Daemon {
   binary: PathBuf,
   dir: PathBuf,
   session: String,
-  snapshot: Option<Snapshot>,
+  snapshot: Option<(String, Snapshot)>,
+  last_use: std::time::Instant,
 }
 
 impl Drop for Daemon {
@@ -124,6 +125,7 @@ fn spawn(binary: &Path) -> Result<Daemon, String> {
     dir,
     session,
     snapshot: None,
+    last_use: std::time::Instant::now(),
   })
 }
 
@@ -132,6 +134,7 @@ async fn ensure_started(binary: &Path, epoch: u64) -> Result<(PathBuf, String, b
     let mut state = daemon();
     if let Some(d) = state.as_mut() {
       if d.binary == binary && matches!(d.child.try_wait(), Ok(None)) {
+        d.last_use = std::time::Instant::now();
         return Ok((d.dir.join("driver.sock"), d.session.clone(), false));
       }
     }
@@ -539,7 +542,18 @@ fn convert_output(
   Ok((json!({"content":content,"isError":failed}), snapshot))
 }
 
+// Muse releases the desktop queue while it considers a reply. A window observation
+// is usable once, only by the account and chat that requested it. Other accounts
+// can read a new state, never inherit an observation or act on its coordinates.
+fn owned_snapshot<'a>(state: Option<&'a (String, Snapshot)>, scope: &str) -> Option<&'a Snapshot> {
+  state.filter(|(owner, _)| owner == scope).map(|(_, state)| state)
+}
+
 pub async fn call(binary: &Path, name: &str, args: &Value) -> Result<Value, String> {
+  call_scoped(binary, name, args, "").await
+}
+
+pub async fn call_scoped(binary: &Path, name: &str, args: &Value, scope: &str) -> Result<Value, String> {
   let epoch = generation();
   let window = validate(name, args)?;
   let _guard = SERIAL.lock().await;
@@ -548,9 +562,9 @@ pub async fn call(binary: &Path, name: &str, args: &Value) -> Result<Value, Stri
     name,
     args,
     window,
-    daemon().as_ref().and_then(|d| d.snapshot.as_ref()),
+    daemon().as_ref().and_then(|d| owned_snapshot(d.snapshot.as_ref(), scope)),
   )?;
-  if name == "get_window_state" {
+  if name == "get_window_state" || (!scope.is_empty() && window.is_some()) {
     if let Some(state) = daemon().as_mut() {
       state.snapshot = None;
     }
@@ -558,9 +572,29 @@ pub async fn call(binary: &Path, name: &str, args: &Value) -> Result<Value, Stri
   let result = request(binary, epoch, name, &params).await?;
   let (output, snapshot) = convert_output(name, &result, window, args["pid"].as_u64())?;
   if let (Some(state), Some(snapshot)) = (daemon().as_mut(), snapshot) {
-    state.snapshot = Some(snapshot);
+    state.snapshot = Some((scope.to_owned(), snapshot));
   }
   Ok(output)
+}
+
+// Keep the driver long enough for a Muse follow-up, without reserving the
+// user's desktop while the model runs. Only retire the same idle session.
+pub fn retire_when_idle() {
+  let stamp = std::time::Instant::now();
+  if let Some(d) = daemon().as_mut() {
+    d.last_use = stamp;
+  } else {
+    return;
+  }
+  tokio::spawn(async move {
+    sleep(Duration::from_secs(180)).await;
+    let _serial = SERIAL.lock().await;
+    let retired = {
+      let mut current = daemon();
+      if current.as_ref().is_some_and(|d| d.last_use == stamp) { current.take() } else { None }
+    };
+    drop(retired);
+  });
 }
 
 #[cfg(test)]

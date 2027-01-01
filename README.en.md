@@ -6,7 +6,15 @@ Switch between AI accounts in one desktop window. Each Muse account can have its
 
 [@528066535](https://github.com/528066535) maintains this independent customization of [Diehao v0.10.0 by ldjx7](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.10.0). The Muse file integration has been tested on an Intel Mac. The source for other platforms remains available, but those builds have not been individually verified here.
 
+## Control a Mac window with Muse
+
+Enable computer control in Settings. Describe the task in a Muse protocol chat or address one Muse in a group. In the embedded Muse web view, select **后台操作** to add instructions to the draft, review it and send it. The standalone Muse website has no connection to this driver.
+
+Choose **Auto All (including Muse window actions)** in Settings → Computer control to run window actions without per-step confirmation in Muse protocol chats and groups. On the embedded website, click **后台操作** and send the draft to start an automatic task for up to 10 minutes in that chat. Navigation, a rejection or a new ordinary message ends that task. Other policies retain confirmation prompts. The driver uses macOS Accessibility to interact with the selected window. A protocol chat can request a screenshot with Screen Recording permission. Web chats receive text only. Disconnect read-only folder sharing before using window controls. Background input support varies by app. Press ⌘⇧Esc to stop.
+
 ## Codex brain
+
+The brain is hidden by default. To restore it, enable **Show the brain shortcut and chats** in Settings → Computer control. Hiding it preserves settings, memories and past conversations.
 
 The local Codex member uses App Server for persistent per-topic sessions. Open **Brain & memory** to manage saved context and switch back to classic CLI. Approved tools can consult Muse accounts and control Mac windows through cua-driver 0.73.7. See the [setup and test guide in Chinese](docs/codex-brain.md).
 
@@ -21,9 +29,9 @@ The local Codex member uses App Server for persistent per-topic sessions. Open *
 | Scope | How paths resolve |
 | --- | --- |
 | Workspace only | Access stays within the selected folder and its subdirectories. |
-| All folders | Relative paths start in the workspace, or the home directory if no workspace is set. Use `~/` or an absolute path for other locations. Browsing an external directory requires confirmation on first access. |
+| All folders | Relative paths start in the workspace, or the home directory if no workspace is set. Use `~/` or an absolute path for other locations. |
 
-**Review the folder before granting access.** The file integration lists directories, searches names and reads text. It cannot write or delete files and does not follow symlinks. macOS permissions and protected-path restrictions apply. Other conversations under the connected Muse account can request access. Muse receives names, paths and sizes on demand. Each text read requires confirmation on the Mac and returns up to the first 32 KB of UTF-8 text. Disconnecting cannot retract data already sent.
+**Review the folder before granting access.** The file integration lists directories, searches names and reads text. It cannot write or delete files and does not follow symlinks. macOS permissions and protected-path restrictions apply. Other conversations under the connected Muse account can request access. Muse receives names, paths and sizes on demand. Under Auto All, approving automatic reads when connecting allows browsing, searches and reads within the selected scope for this connection. Otherwise, confirm each read and the first visit to any external directory. A read returns up to the first 32 KB of UTF-8 text. Disconnecting cannot retract data already sent.
 
 ## Changes from upstream
 

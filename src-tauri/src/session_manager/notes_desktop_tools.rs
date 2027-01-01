@@ -942,6 +942,16 @@ impl SessionManager {
     if crate::desktop_tools::has_muse_folder(key) {
       return None;
     }
+    #[cfg(target_os = "macos")]
+    if key.provider_id.is_muse() && locked.store.settings.computer_use.enabled {
+      let mut prompt = muse_control::prompt();
+      let hosts = Self::collect_online_remote_control_hosts(locked);
+      if !hosts.is_empty() {
+        prompt.push_str("\n以下协议仅用于明确指定的其他设备：\n");
+        prompt.push_str(&crate::desktop_tools::build_desktop_control_prompt_with_hosts(None, &hosts));
+      }
+      return Some(prompt);
+    }
     Self::build_context_desktop_prompt(locked)
   }
 
@@ -1347,6 +1357,24 @@ impl SessionManager {
         self.emit_snapshot(app, &snap);
       }
       return None;
+    }
+
+    #[cfg(target_os = "macos")]
+    if muse_control::has_window(&actions) {
+      if !member_pid.is_muse() { return None; }
+      let key = AccountKey { provider_id: member_pid.clone(), uuid: member_uuid.to_owned() };
+      let caller = if is_group { format!("{target_name} · 群聊") } else { target_name.to_owned() };
+      return Some(match self.muse_window_step(app, &key, &caller, chat_key, &actions, muse_control::WindowSource::Protocol).await {
+        Ok((text, images)) => (text, images, false),
+        Err(err) => (format!("后台窗口操作已停止：{err}"), Vec::new(), true),
+      });
+    }
+    #[cfg(target_os = "macos")]
+    if member_pid.is_muse() && (crate::desktop_tools::has_muse_folder(&AccountKey {
+      provider_id: member_pid.clone(), uuid: member_uuid.to_owned(),
+    }) || actions.iter().any(|a| muse_control::is_global_gui(&a.tool)
+      && Self::resolve_remote_host_target(a.target.as_deref(), &remote_hosts, !local_enabled).is_none())) {
+      return Some(("已阻止前台键鼠操作。请在断开只读文件连接后使用 desktop_window。".into(), Vec::new(), true));
     }
 
     let max_steps = cu_settings.max_steps.min(100);
@@ -1904,7 +1932,7 @@ impl SessionManager {
     self.emit_snapshot(app, &prep.4);
     let cu_prefix = {
       let locked = self.inner.lock().await;
-      Self::build_context_desktop_prompt(&locked).unwrap_or_default()
+      Self::direct_desktop_prompt(&locked, key).unwrap_or_default()
     };
     let effective_followup = if key.provider_id.is_muse() || crate::storage::is_local_brain_channel_key(&key) {
       Self::build_muse_direct_prompt(&prep.3, &followup_prompt).unwrap_or(followup_prompt)
@@ -2192,6 +2220,7 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
+  #[allow(clippy::too_many_arguments)]
   pub(super) async fn handle_desktop_webview_action(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -2200,6 +2229,7 @@ impl SessionManager {
     request_id: String,
     raw_json: String,
     approved_by_user: bool,
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] window_task: bool,
   ) {
     use crate::desktop_tools::{
       classify_tool_risk, is_emergency_stopped,
@@ -2227,7 +2257,37 @@ impl SessionManager {
         )
       };
 
-      if !cu_settings.enabled && remote_hosts.is_empty() {
+      #[cfg(target_os = "macos")]
+      let muse_request = key.provider_id.is_muse() && muse_control::has_window(&actions);
+      #[cfg(not(target_os = "macos"))]
+      let muse_request = false;
+      if muse_request {
+        #[cfg(target_os = "macos")]
+        {
+          let sender = format!("{caller_name} · Muse 网页");
+          let page = || app.get_webview(&webview_label).and_then(|v| v.url().ok());
+          let Some(url) = page().filter(|url| {
+            url.scheme() == "https" && matches!(url.host_str(), Some("muse.ai" | "www.muse.ai"))
+          }) else { return; };
+          let active = {
+            let locked = self.inner.lock().await;
+            locked.active_group_id.is_none()
+              && locked.active_slot.as_ref().is_some_and(|s| s.committed && s.account_key == key)
+              && locked.warm_pool.get(&key).is_some_and(|entry| entry.webview_label == webview_label)
+          };
+          if !active { return; }
+          let chat = format!("web:{webview_label}:{}", url.path());
+          let source = muse_control::WindowSource::Web { user_started: window_task };
+          let result = self.muse_window_step(app, &key, &sender, &chat, &actions, source).await;
+          if page().as_ref() != Some(&url) { return; }
+          match result {
+            Ok((text, _)) => (true, "本机".into(), text),
+            Err(err) => (false, "本机".into(), format!("后台窗口操作已停止：{err}")),
+          }
+        }
+        #[cfg(not(target_os = "macos"))]
+        unreachable!()
+      } else if !cu_settings.enabled && remote_hosts.is_empty() {
         (
           false,
           "本机".to_string(),
@@ -2363,6 +2423,12 @@ impl SessionManager {
                   all_ok = false;
                   parts.push(format!("[工具 {}] 本机未开启「允许 AI 控制当前电脑」", act.tool));
                   continue;
+                }
+                #[cfg(target_os = "macos")]
+                if key.provider_id.is_muse() && (muse_control::is_global_gui(&act.tool) || crate::desktop_tools::has_muse_folder(&key)) {
+                  all_ok = false;
+                  parts.push("已阻止全局键鼠操作，请使用后台窗口控制。".into());
+                  break;
                 }
                 last_host = "本机".to_string();
                 match crate::desktop_tools::execute_desktop_tool_with_caller(

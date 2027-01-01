@@ -246,6 +246,7 @@ export interface ComputerUseSettings {
   appAllowlist: string[];
   allowRemoteControl?: boolean;
   serializeShellAndFile?: boolean;
+  showBrain?: boolean;
   localBrainAgentId?: string | null;
   localBrainAgentKeys?: string[];
 }

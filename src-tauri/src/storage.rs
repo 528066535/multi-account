@@ -461,6 +461,8 @@ pub fn default_computer_use_max_steps() -> u8 {
 #[serde(rename_all = "camelCase")]
 pub struct ComputerUseSettings {
   #[serde(default)]
+  pub show_brain: bool,
+  #[serde(default)]
   pub enabled: bool,
   #[serde(default)]
   pub approval_mode: ComputerUseApprovalMode,
@@ -483,6 +485,7 @@ pub struct ComputerUseSettings {
 impl Default for ComputerUseSettings {
   fn default() -> Self {
     Self {
+      show_brain: false,
       enabled: false,
       approval_mode: ComputerUseApprovalMode::AutoGuiAskShell,
       max_steps: default_computer_use_max_steps(),

@@ -101,6 +101,8 @@ mod group_chat;
 mod group_execution;
 mod media_cache;
 mod notes_desktop_tools;
+#[cfg(target_os = "macos")]
+mod muse_control;
 mod webview_lifecycle;
 
 #[cfg(test)]
@@ -2829,6 +2831,38 @@ impl SessionManager {
     .map_err(|e| format!("应用全局快捷键中断: {e}"))?
   }
 
+  // Hiding the brain is reversible. Keep its stored accounts, memberships,
+  // messages and memory intact. Other user-configured API/CLI agents stay visible.
+  fn hidden_brain(store: &AccountsStoreFile, key: &AccountKey) -> bool {
+    if store.settings.computer_use.show_brain || !key.provider_id.is_external() {
+      return false;
+    }
+    if matches!(key.uuid.as_str(), crate::storage::BUILTIN_BRAIN_AGENT_ID | crate::storage::MOBILE_BRAIN_AGENT_ID) {
+      return true;
+    }
+    #[cfg(desktop)]
+    if key.provider_id.is_cli() {
+      return store.external_agents.iter().any(|a| {
+        a.id == key.uuid && codex_brain::is_codex(a)
+          && matches!(a.name.trim(), "大脑" | "主脑" | "内置大脑" | "Codex 主脑")
+      });
+    }
+    false
+  }
+
+  fn group_for_display(store: &AccountsStoreFile, group: &GroupChatRecord) -> GroupChatRecord {
+    let mut copy = group.clone();
+    if !store.settings.computer_use.show_brain {
+      copy.members.retain(|k| !Self::hidden_brain(store, k));
+      copy.member_roles.retain(|r| !Self::hidden_brain(store, &r.member));
+      copy.thread_bindings.retain(|r| !Self::hidden_brain(store, &r.member));
+      if copy.commander.as_ref().is_some_and(|k| Self::hidden_brain(store, k)) {
+        copy.commander = None;
+      }
+    }
+    copy
+  }
+
   pub(crate) fn snapshot_from_locked(locked: &InnerState) -> ManagerSnapshot {
     let (active_account, switching_account) = match &locked.active_slot {
       Some(slot) if slot.committed => (Some(slot.account_key.clone()), None),
@@ -2882,10 +2916,10 @@ impl SessionManager {
       providers,
       accounts: locked.store.accounts.clone(),
       selected_provider_id: locked.selected_provider_id.clone(),
-      active_account,
-      switching_account,
+      active_account: active_account.filter(|k| !Self::hidden_brain(&locked.store, k)),
+      switching_account: switching_account.filter(|k| !Self::hidden_brain(&locked.store, k)),
       warm_accounts,
-      last_committed: locked.store.last_committed.clone(),
+      last_committed: locked.store.last_committed.clone().filter(|k| !Self::hidden_brain(&locked.store, k)),
       pending_cleanup: locked.store.pending_cleanup.clone(),
       conflicts: locked.conflicts.clone(),
       notice: locked.notice.clone(),
@@ -2893,17 +2927,23 @@ impl SessionManager {
       settings: settings_snap,
       global_shortcut_active: locked.global_shortcut_active,
       global_shortcut_error: locked.global_shortcut_error.clone(),
-      group_chats: locked.store.group_chats.clone(),
+      group_chats: locked.store.group_chats.iter().map(|g| Self::group_for_display(&locked.store, g)).collect(),
       history_starts: locked.storage.history_starts(),
       active_group_id: locked.active_group_id.clone(),
-      external_agents: locked.store.external_agents.clone(),
+      external_agents: locked.store.external_agents.iter()
+        .filter(|agent| !Self::hidden_brain(&locked.store, &agent.account_key())).cloned().collect(),
       #[cfg(desktop)]
       codex_engines: locked.store.external_agents.iter()
-        .filter(|agent| codex_brain::is_codex(agent) && Self::is_local_usable_external_agent(&locked.store, agent))
+        .filter(|agent| locked.store.settings.computer_use.show_brain && codex_brain::is_codex(agent)
+          && Self::is_local_usable_external_agent(&locked.store, agent))
         .map(|agent| (agent.id.clone(), codex_brain::enabled(&locked.app_data_dir, agent))).collect(),
       #[cfg(not(desktop))]
       codex_engines: HashMap::new(),
-      cue_direct_chats: locked.store.cue_direct_chats.clone(),
+      cue_direct_chats: locked.store.cue_direct_chats.iter().filter(|chat| {
+        !chat.provider_id.as_ref().is_some_and(|pid| pid.is_external() && Self::hidden_brain(
+          &locked.store, &AccountKey { provider_id: pid.clone(), uuid: chat.account_uuid.clone() }
+        ))
+      }).cloned().collect(),
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
