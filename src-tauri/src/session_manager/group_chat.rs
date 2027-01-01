@@ -133,6 +133,13 @@ impl SessionManager {
     if members.is_empty() {
       return Err("请至少选择 1 个可用成员".to_string());
     }
+    if let Some(existing) = allowed_existing {
+      for (index, key) in existing.iter().enumerate() {
+        if Self::hidden_brain(&locked.store, key) && !members.contains(key) {
+          members.insert(index.min(members.len()), key.clone());
+        }
+      }
+    }
     if members.len() > MAX_GROUP_MEMBERS {
       return Err(format!("单个群聊最多支持 {} 个成员", MAX_GROUP_MEMBERS));
     }
@@ -770,6 +777,11 @@ impl SessionManager {
         muse_session_mode: member_muse_mode,
       });
     }
+    for role in &prev_roles {
+      if Self::hidden_brain(&locked.store, &role.member) && !clean_roles.iter().any(|r| r.member == role.member) {
+        clean_roles.push(role.clone());
+      }
+    }
     let mut changed_cue_role_members: HashSet<(ProviderId, String)> = HashSet::new();
     for mr in &clean_roles {
       let prev_uid = prev_roles
@@ -1090,6 +1102,7 @@ impl SessionManager {
       #[cfg(target_os = "macos")]
       if !locked.store.settings.computer_use.enabled {
         crate::protocol_muse::mac_files::stop_all();
+        crate::cua_driver::shutdown();
       }
       Self::snapshot_from_locked(&locked)
     };
@@ -1547,6 +1560,7 @@ impl SessionManager {
   ) -> Vec<(AccountKey, String)> {
     let mut eligible_members = Vec::new();
     for member in &locked.store.group_chats[g_idx].members {
+      if Self::hidden_brain(&locked.store, member) { continue; }
       if member.provider_id.is_external() {
         if let Some(ext) = locked
           .store
@@ -2911,6 +2925,9 @@ impl SessionManager {
           .as_deref()
           .and_then(ProviderId::parse);
 
+        if Self::hidden_brain(&locked.store, &member_key) {
+          return Err("该成员已隐藏，请先在设置中恢复显示".into());
+        }
         let member_available = if member_key.provider_id.is_external() {
           locked
             .store
@@ -4315,6 +4332,7 @@ impl SessionManager {
     let member_pairs: Vec<(AccountKey, String)> = group
       .members
       .iter()
+      .filter(|m| !Self::hidden_brain(&locked.store, m))
       .filter_map(|m| Self::resolve_member_alias_locked(&locked, m).map(|a| (m.clone(), a)))
       .collect();
 
@@ -4417,7 +4435,7 @@ impl SessionManager {
       None
     };
     let desktop_section = if !member_key.provider_id.is_external() {
-      Self::build_context_desktop_prompt(&locked)
+      Self::direct_desktop_prompt(&locked, member_key)
     } else {
       None
     };

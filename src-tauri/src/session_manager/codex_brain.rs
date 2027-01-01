@@ -9,6 +9,8 @@ use std::time::Duration;
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
 mod tools;
+#[cfg(target_os = "macos")]
+pub(super) use tools::muse_window;
 
 static BUSY: OnceLock<StdMutex<HashSet<String>>> = OnceLock::new();
 static STOP: OnceLock<watch::Sender<u64>> = OnceLock::new();

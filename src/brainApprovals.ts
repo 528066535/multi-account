@@ -9,6 +9,7 @@ interface Request {
   title: string;
   detail: string;
   allowTurn: boolean;
+  muse?: boolean;
 }
 
 // This dialog is intentionally independent of the conversation DOM. Streaming a
@@ -36,10 +37,12 @@ export async function bindBrainApprovals(syncOverlay: () => void): Promise<void>
         ${request.allowTurn ? `<button type="button" data-verdict="turn">${tr("本轮同类操作", "Same action this turn")}</button>` : ""}
         <button type="button" class="accept" data-verdict="once">${tr("仅允许一次", "Allow once")}</button>
       </footer>`;
-    dialog.querySelector("header")!.textContent = tr("主脑请求确认", "Approval requested") + " · " + request.name;
+    dialog.querySelector("header")!.textContent = (request.muse ? tr("Muse 后台操作", "Muse window control") : tr("主脑请求确认", "Approval requested")) + " · " + request.name;
     dialog.querySelector("h2")!.textContent = request.title;
     dialog.querySelector("pre")!.textContent = request.detail;
-    dialog.querySelector("p")!.textContent = request.allowTurn
+    dialog.querySelector("p")!.textContent = request.muse
+      ? tr("操作结果可能包含窗口标题、控件文字或截图，会回传给此 Muse。请核对目标与内容。", "This Muse may receive window titles, text or screenshots. Check the target and content first.")
+      : request.allowTurn
       ? tr("操作结果可能包含窗口文字或截图，将交给当前 Codex 模型。本轮授权仅适用于同一目标和操作类型。",
            "The current Codex model may receive window text or screenshots. A turn grant covers only this target and action type.")
       : tr("请核对目标与内容。仅在你发起了这项任务并同意传递相应内容时允许。",

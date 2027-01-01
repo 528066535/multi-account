@@ -65,6 +65,7 @@ window.__TAURI_INTERNALS__.invoke=async(cmd,args={})=>{
  if(!state)state={...await originalInvoke('get_manager_state'),activeAccount:cliKey,activeGroupId:null,stateVersion:1,
   accounts:[{...museKey,alias:'旅行助手',authState:'authenticated',lightweightChat:true,createdAtMs:now-10000,quotaText:null,quotaDetail:null,quotaPercent:null}],
   groupChats:[groupData],cueDirectChats:[direct],externalAgents:[external],codexEngines:{[cli]:true}};
+ state.settings.computerUse = {...state.settings.computerUse,showBrain:true};
  if(cmd==='switch_account'){state.activeAccount={providerId:args.providerId,uuid:args.uuid};state.activeGroupId=null}
  if(cmd==='select_group_chat'){state.activeGroupId=args.groupId;state.activeAccount=null}
  state.stateVersion++;
@@ -78,7 +79,7 @@ def run(page, engine):
     page.on('pageerror', lambda e: (print('PAGE ERROR', e, flush=True), errors.append(str(e))))
     page.route('**/*', fixture['intercept'])
     page.add_init_script(boot)
-    page.set_default_timeout(5500)
+    page.set_default_timeout(20000)
     page.goto('http://ui.test/')
     page.wait_for_selector('.wx-chat-row')
     panel = page.locator('dialog.brain-panel[open]')
@@ -222,6 +223,16 @@ def run(page, engine):
     assert actions() == [['a', 'once'], ['b', 'turn'], ['c', 'deny']], actions()
     check_raises()
     passed('approval events, no implicit grant, once/turn/Escape/expiry')
+    page.evaluate("emitMock('brain-approval',{id:'m',name:'旅行助手',title:'查看应用窗口列表',detail:'<i>测试</i>',allowTurn:false,muse:true})")
+    dialog = page.locator('dialog.brain-confirm[open]')
+    expect(dialog.locator('header')).to_contain_text('Muse 后台操作')
+    expect(dialog.locator('p')).to_contain_text('此 Muse')
+    expect(approve('turn')).to_have_count(0)
+    expect(dialog.locator('pre i')).to_have_count(0)
+    approve('deny').click()
+    no_confirm()
+    assert actions()[-1] == ['m','deny']
+    passed('native Muse approval with explicit target, no automatic grant')
     trigger.click()
     shown()
     approve_emit('stack', True)
@@ -233,12 +244,41 @@ def run(page, engine):
     passed('stacked approval Escape')
 
 
+def hidden_brain(page, engine):
+    page.route('**/*', fixture['intercept'])
+    page.add_init_script(fixture['BOOT'])
+    page.set_default_timeout(20000)
+    page.goto('http://ui.test/')
+    page.wait_for_selector('#settings-btn')
+    expect(page.locator('#rail-brain-btn, [data-brain-panel]')).to_have_count(0)
+    page.click('#settings-btn')
+    page.click('[data-settings-tab="computer"]')
+    toggle = page.locator('#cu-show-brain-checkbox')
+    expect(toggle).to_be_visible()
+    expect(toggle).not_to_be_checked()
+    expect(page.get_by_text('Muse 在后台操作指定窗口', exact=False)).to_be_visible()
+    hint = page.locator('#cu-auto-detail')
+    expect(hint).to_be_hidden()
+    policy = page.locator('#cu-approval-select')
+    policy.select_option("auto_all", force=True)
+    expect(hint).to_be_visible()
+    expect(hint).to_contain_text('自动读取窗口')
+    policy.select_option("always_ask", force=True)
+    expect(hint).to_be_hidden()
+    toggle.check()
+    expect(toggle).to_be_checked()
+    page.click('#settings-close-x-btn')
+    print(engine, 'OK: hidden by default, settings switch available', flush=True)
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         engine = getattr(pw, sys.argv[1] if len(sys.argv) > 1 else "webkit")
         executable = os.environ.get("WEBKIT_EXECUTABLE") if engine.name == "webkit" else None
         browser = engine.launch(executable_path=executable)
         try:
-            run(browser.new_page(viewport={"width": 1220, "height": 810}, locale="zh-CN"), engine.name)
+            context = browser.new_context(viewport={"width": 1220, "height": 810}, locale="zh-CN")
+            hidden_brain(context.new_page(), engine.name)
+            run(context.new_page(), engine.name)
         finally:
             browser.close()

@@ -33,6 +33,8 @@ struct Session {
   identity: Option<String>,
   folder: Arc<Folder>,
   wide: bool,
+  // Set at connection time only, after disclosing the selected scope.
+  automatic_reads: bool,
   // Approved external directories live only for this account's current connection.
   approved: Mutex<HashMap<PathBuf, Arc<Folder>>>,
 }
@@ -86,6 +88,10 @@ async fn confirm(app: &AppHandle, title: &str, message: String, yes: &str) -> bo
       let _ = tx.send(accepted);
     });
   rx.await.unwrap_or(false)
+}
+
+fn allow_session_reads(approved: bool, config: &crate::storage::ComputerUseSettings) -> bool {
+  approved && config.enabled && config.approval_mode == crate::storage::ComputerUseApprovalMode::AutoAll
 }
 
 impl Session {
@@ -154,10 +160,11 @@ impl Session {
         .get(dir)
         .cloned()
     });
-    if read {
-      if path.as_os_str().is_empty() {
-        return Err("需要指明文件名".into());
-      }
+    if read && path.as_os_str().is_empty() {
+      return Err("需要指明文件名".into());
+    }
+    let automatic = allow_session_reads(self.automatic_reads, &mgr.get_computer_use_settings().await);
+    if read && !automatic {
       self.change("approval", "等待你确认读取文本", false);
       let location = if target.outside.is_some() {
         "工作区外"
@@ -169,7 +176,7 @@ impl Session {
       if !confirm(&self.app, "是否允许这一次读取？", message, "允许这一次").await {
         return Err("未获得本机用户批准".into());
       }
-    } else if let Some(dir) = target.outside.as_ref().filter(|_| cached.is_none()) {
+    } else if let Some(dir) = target.outside.as_ref().filter(|_| !automatic && cached.is_none()) {
       self.change("approval", "等待你确认访问其他目录", false);
       let message=format!("允许「{}」在本次连接期间浏览和搜索下列目录及其子目录的文件名？\n\n{}\n\n名称、相对路径和大小会发给 Muse。读取正文仍需逐次确认。",self.account,dir.display());
       if !confirm(&self.app, "访问工作区以外的目录", message, "允许浏览").await {
@@ -178,6 +185,9 @@ impl Session {
     }
     if !self.valid(mgr).await {
       return Err("授权已结束".into());
+    }
+    if automatic && !allow_session_reads(self.automatic_reads, &mgr.get_computer_use_settings().await) {
+      return Err("审批策略已更改，请重新请求".into());
     }
     let session = self.clone();
     let requested = raw.to_owned();
@@ -274,13 +284,19 @@ async fn connect(
     None => return Err("请先设置工作区".into()),
   };
   let folder = Folder::open(&path).map_err(|e| format!("{e}，也可以重新选择工作区"))?;
+  let automatic_reads = allow_session_reads(true, &mgr.get_computer_use_settings().await);
   let scope = if wide {
-    "所有文件夹（只读）。首次浏览工作区外的目录时会询问你。"
+    "所有可访问的文件夹（只读），包括工作区以外的目录"
   } else {
-    "仅工作区（只读）。"
+    "仅所选工作区及其子目录（只读）"
   };
-  let notice=format!("账号「{alias}」\n访问范围为{scope}\n\n默认从这里查找\n{}\n\n目录和文件名按需发往 Muse 云端。每次读取文本前都需确认。授权对该账号所有会话有效，断开或退出后失效。",folder.path.display());
-  if !confirm(app, "连接 Mac 工作区", notice, "连接 Muse").await {
+  let (policy, button) = if automatic_reads {
+    ("已选「全部自动执行」。本次连接内，该账号的所有会话都可在以上范围内自动列目录、搜索和读取文本，不会逐次询问。", "允许本次连接自动读取")
+  } else {
+    ("每次读取文本前都会询问。首次浏览工作区外的目录也需确认。", "连接 Muse")
+  };
+  let notice = format!("账号「{alias}」\n范围：{scope}\n默认目录：{}\n\n{policy}\n文件名和内容会按请求发往 Muse 云端。断开或退出后授权失效。", folder.path.display());
+  if !confirm(app, "连接 Mac 工作区", notice, button).await {
     return Ok(());
   }
   let current = mgr.muse_file_account(&key).await?;
@@ -298,6 +314,7 @@ async fn connect(
     identity: current.account_email,
     folder: Arc::new(folder),
     wide,
+    automatic_reads,
     approved: Mutex::new(HashMap::new()),
   });
   let (tx, rx) = oneshot::channel();
@@ -400,5 +417,29 @@ pub(crate) async fn command(
       Ok(list)
     }
     _ => Err("未知的文件夹操作".into()),
+  }
+}
+
+#[cfg(test)]
+mod approval_tests {
+  use super::*;
+  use crate::storage::{ComputerUseApprovalMode, ComputerUseSettings};
+
+  #[test]
+  fn automatic_file_reads_require_connection_consent_and_live_auto_all() {
+    let mut config = ComputerUseSettings {
+      enabled: true,
+      approval_mode: ComputerUseApprovalMode::AutoAll,
+      ..Default::default()
+    };
+    assert!(allow_session_reads(true, &config));
+    assert!(!allow_session_reads(false, &config));
+    config.enabled = false;
+    assert!(!allow_session_reads(true, &config));
+    config.enabled = true;
+    config.approval_mode = ComputerUseApprovalMode::AlwaysAsk;
+    assert!(!allow_session_reads(true, &config));
+    config.approval_mode = ComputerUseApprovalMode::AutoGuiAskShell;
+    assert!(!allow_session_reads(true, &config));
   }
 }

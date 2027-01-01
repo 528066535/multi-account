@@ -63,3 +63,26 @@ fn topic_channel_and_group_boundaries_are_distinct() {
   drop(guard);
   assert!(Running::start(initial).is_ok());
 }
+
+#[test]
+fn hiding_the_brain_preserves_original_group_and_unrelated_agents() {
+  let agent = example();
+  let brain = agent.account_key();
+  let mut other = example();
+  other.name = "独立项目助手".into();
+  let mut store = AccountsStoreFile::default();
+  store.external_agents = vec![agent,other.clone()];
+  let muse = AccountKey{provider_id: ProviderId::muse(), uuid: Uuid::new_v4().to_string()};
+  let group: GroupChatRecord = serde_json::from_value(json!({
+    "id":"g","name":"group","members":[brain,muse],"commander":brain
+  })).unwrap();
+  assert!(SessionManager::hidden_brain(&store, &brain));
+  assert!(!SessionManager::hidden_brain(&store, &other.account_key()));
+  let visible = SessionManager::group_for_display(&store, &group);
+  assert_eq!(visible.members, vec![muse]);
+  assert!(visible.commander.is_none());
+  assert_eq!(group.members.len(), 2);
+  store.settings.computer_use.show_brain = true;
+  assert_eq!(SessionManager::group_for_display(&store,&group), group);
+  assert!(!SessionManager::hidden_brain(&store, &brain));
+}

@@ -872,6 +872,7 @@ type ModalMode =
       broadcastPrompt: string;
       broadcastSending?: boolean;
       broadcastProgress?: { total: number; done: number; succeeded: number; failed: number; errors: string[] } | null;
+      showBrainDraft: boolean;
       cuEnabledDraft: boolean;
       cuApprovalModeDraft: ComputerUseApprovalMode;
       cuMaxStepsDraft: number;
@@ -7339,11 +7340,11 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
       ${pagerHtml}
       <div class="wx-rail-footer">
         ${pluginsBridge ? `<button id="rail-plugins-btn" class="wx-rail-util-btn ${pluginsBridge.isPluginsModalOpen() ? "active" : ""}" title="${tHtml("AI 平台插件")}" type="button"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/><circle cx="12" cy="12" r="3"/></svg></button>` : ""}
-        <button id="rail-brain-btn" class="wx-rail-util-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 配置主模型与多号大脑")}" type="button">
+        ${state.settings.computerUse?.showBrain ? `<button id="rail-brain-btn" class="wx-rail-util-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 配置主模型与多号大脑")}" type="button">
           <span class="wx-rail-icon">
             ${ICON_BRAIN}
           </span>
-        </button>
+        </button>` : ""}
         ${
           allAiPills.length > 2
             ? `<button id="chat-filter-config-btn" class="wx-rail-util-btn" title="${tHtml("自定义分类显示与排序")}" type="button">
@@ -10053,6 +10054,7 @@ function getLocalBrainPrimaryTarget(state: ManagerSnapshot) {
 }
 
 function buildVirtualLocalBrainAgent(state: ManagerSnapshot): ExternalAgentRecord | null {
+  if (!state.settings.computerUse?.showBrain) return null;
   const channelId = getLocalBrainChannelId(state);
   if ((state.externalAgents ?? []).some((e) => e.id === channelId)) {
     return null;
@@ -10149,7 +10151,7 @@ function renderExternalAgentLocationBadges(
     return `<span class="ext-host-tag">📱 ${tHtml("手机端大脑")}</span>`;
   }
   if (localBrain?.id === ext.id || brainKeys.includes(makeBrainKeyForExternalAgent(ext))) {
-    return `<span class="ext-local-pill">${tHtml("本机大脑")}</span>`;
+    return state.settings.computerUse?.showBrain ? `<span class="ext-local-pill">${tHtml("本机大脑")}</span>` : "";
   }
   if (ext.hostDeviceId && state.localDeviceId && ext.hostDeviceId === state.localDeviceId) {
     return `<span class="ext-local-pill">${tHtml("本机")}</span>`;
@@ -14133,8 +14135,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const computerTabHtml = activeTab !== "computer" ? "" : `
       <label class="modal-check-row">
         <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
+        <span>${tHtml("允许 AI 助手控制当前电脑")}</span>
       </label>
+      ${state.platform === "macos" ? `<div class="modal-hint">${tHtml("Muse 在后台操作指定窗口。协议模式直接描述任务，网页模式先点「后台操作」再发送。")}</div>` : ""}
+      <label class="modal-check-row">
+        <input id="cu-show-brain-checkbox" class="setting-checkbox" type="checkbox" ${modal.showBrainDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+        <span>${tHtml("显示主脑入口和会话")}</span>
+      </label>
+      <div class="modal-hint">${tHtml("隐藏后保留配置、记忆和历史记录，主脑不参与新的群聊任务。")}</div>
       ${
         remoteAllowed
           ? `<label class="modal-check-row">
@@ -14172,7 +14180,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <select id="cu-approval-select" class="modal-input" ${saving ? "disabled" : ""}>
             <option value="auto_gui_ask_shell" ${modal.cuApprovalModeDraft === "auto_gui_ask_shell" ? "selected" : ""}>${tHtml("键鼠自动 · Shell/写文件审批（推荐）")}</option>
             <option value="always_ask" ${modal.cuApprovalModeDraft === "always_ask" ? "selected" : ""}>${tHtml("每步操作前都确认")}</option>
-            <option value="auto_all" ${modal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${tHtml("全部自动执行（仅黑名单拦截）")}</option>
+            <option value="auto_all" ${modal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${state.platform === "macos" ? tHtml("全部自动执行（含 Muse 后台窗口）") : tHtml("全部自动执行（仅黑名单拦截）")}</option>
           </select>
         </div>
         <div class="cu-field cu-field-sm">
@@ -14186,6 +14194,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </datalist>
         </div>
       </div>
+      ${state.platform === "macos" ? `<div id="cu-auto-detail" class="modal-hint" ${modal.cuApprovalModeDraft === "auto_all" ? "" : "hidden"}>
+        ${tHtml("Muse 可自动读取窗口、截图和操作应用。网页任务限当前会话 10 分钟。新连接的文件夹可一次授权自动读取。黑名单、急停和系统权限仍然有效。")}
+      </div>` : ""}
       <div class="setting-field">
         <label class="modal-desc" for="cu-blocklist-input">${tHtml("安全黑名单（禁止在这些前台应用内执行键鼠操作，每行一个）")}</label>
         <textarea id="cu-blocklist-input" class="modal-input" rows="3" ${saving ? "disabled" : ""}>${escapeHtml(modal.cuBlocklistDraft)}</textarea>
@@ -18724,7 +18735,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             })()}
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="open-brain-mobile-btn" class="me-cell" type="button">
+          ${state.settings.computerUse?.showBrain ? `<button id="open-brain-mobile-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_BRAIN}</span>
             <span class="me-cell-main">
               <span class="me-cell-label">${tHtml("本机内置大脑")}</span>
@@ -18736,7 +18747,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               })()}</span>
             </span>
             <span class="me-cell-arrow">›</span>
-          </button>
+          </button>` : ""}
           <button id="manage-external-agents-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_USER_PLUS}</span>
             <span class="me-cell-main">
@@ -20554,6 +20565,7 @@ async function openGroupKnowledgeModal(
 }
 
 async function openBrainModal(): Promise<void> {
+  if (!snapshot?.settings.computerUse?.showBrain) return;
   const cu = snapshot?.settings.computerUse;
   const isDesktop = !isMobilePlatform(snapshot?.platform);
   const brain = snapshot
@@ -27462,6 +27474,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       })(),
       broadcastSending: false,
       broadcastProgress: null,
+      showBrainDraft: Boolean(cu?.showBrain),
       cuEnabledDraft: Boolean(cu?.enabled),
       cuApprovalModeDraft: cu?.approvalMode ?? "auto_gui_ask_shell",
       cuMaxStepsDraft: cu?.maxSteps ?? 0,
@@ -33846,6 +33859,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const prevCu = snapshot?.settings.computerUse;
       snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
         settings: {
+          showBrain: true,
           enabled: prevCu?.enabled ?? false,
           approvalMode: prevCu?.approvalMode ?? "auto_gui_ask_shell",
           maxSteps: prevCu?.maxSteps ?? 0,
@@ -33934,6 +33948,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.enableComputerUseDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
 
+  document.querySelector<HTMLInputElement>("#cu-show-brain-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    modal.showBrainDraft = (ev.currentTarget as HTMLInputElement).checked;
+  });
+
   document.querySelector<HTMLInputElement>("#cu-enabled-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind !== "settings") return;
     modal.cuEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
@@ -33964,6 +33983,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLSelectElement>("#cu-approval-select")?.addEventListener("change", (ev) => {
     if (modal.kind !== "settings") return;
     modal.cuApprovalModeDraft = (ev.currentTarget as HTMLSelectElement).value as ComputerUseApprovalMode;
+    const detail = document.querySelector<HTMLElement>("#cu-auto-detail");
+    if (detail) detail.hidden = modal.cuApprovalModeDraft !== "auto_all";
   });
 
   document.querySelector<HTMLInputElement>("#cu-max-steps-input")?.addEventListener("input", (ev) => {
@@ -35268,6 +35289,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             "System Settings",
           ];
           const cuChanged =
+            currentModal.showBrainDraft !== Boolean(prevCu?.showBrain) ||
             Boolean(currentModal.cuEnabledDraft) !== Boolean(prevCu?.enabled) ||
             currentModal.cuApprovalModeDraft !== (prevCu?.approvalMode ?? "auto_gui_ask_shell") ||
             currentModal.cuMaxStepsDraft !== (prevCu?.maxSteps ?? 0) ||
@@ -35278,6 +35300,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             try {
               snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
                 settings: {
+                  showBrain: currentModal.showBrainDraft,
                   enabled: currentModal.cuEnabledDraft,
                   approvalMode: currentModal.cuApprovalModeDraft,
                   maxSteps: currentModal.cuMaxStepsDraft,
