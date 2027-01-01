@@ -1,0 +1,76 @@
+.wx-desktop .composer-tools:has(.muse-files) { position: relative; }
+.muse-files { display: flex; align-items: center; }
+.muse-files .muse-folder-tool { position: relative; }
+.wx-desktop .composer-tools .btn.muse-folder-tool[aria-expanded="true"] {
+  background: var(--choice-hover);
+  color: var(--text-main);
+}
+
+.muse-folder-tool[data-phase]::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn-text);
+  box-shadow: 0 0 0 1.5px var(--wx-composer-bg);
+}
+.muse-folder-tool[data-phase="connected"]::after { background: var(--online); }
+.muse-folder-tool[data-phase="connecting"]::after { background: var(--text-muted); }
+
+.muse-files-menu[hidden] { display: none; }
+.muse-files-menu {
+  position: absolute;
+  z-index: 10;
+  bottom: calc(100% + 5px);
+  left: clamp(0px, 100% - 232px, 36px);
+  width: min(232px, 100%);
+  max-height: min(310px, 47vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 5px;
+  border: 1px solid var(--choice-border);
+  border-radius: 10px;
+  background: var(--choice-bg);
+  box-shadow: var(--choice-shadow);
+  color: var(--text-main);
+  font-size: 13px;
+}
+.muse-files-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 33px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.muse-files-menu button:is(:hover, :focus-visible):enabled { background: var(--choice-hover); }
+.muse-files-menu button:disabled { cursor: default; opacity: .55; }
+.composer-tools .muse-files-menu svg { width: 16px; height: 16px; color: var(--text-sub); flex: none; }
+.muse-menu-divider { height: 1px; background: var(--border); margin: 4px 5px; }
+.muse-menu-caption, .muse-menu-status {
+  display: block;
+  color: var(--text-sub);
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.muse-menu-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muse-menu-status strong { display: block; color: var(--text-main); font-weight: 550; }
+.muse-folder-settings { display: grid; gap: 8px; margin: 10px 0; font-size: 13px; min-width: 0; }
+.muse-folder-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.muse-folder-row :is(span, strong) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.muse-folder-row strong { max-width: 35%; }
+.muse-folder-row span { color: var(--text-sub); flex: 1; }
+.muse-folder-row button { flex: none; }

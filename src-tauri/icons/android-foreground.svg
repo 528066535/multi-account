@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="672" height="672" viewBox="-80 -80 672 672">
+<!-- Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0). -->
+  <title>叠号</title>
+  <defs>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#ffda56"/>
+      <stop offset="1" stop-color="#ffbd32"/>
+    </linearGradient>
+    <linearGradient id="cream" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#fcfaf5"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-50%" width="160%" height="200%">
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <path id="paw" d="M-26 1C-26-13-14-23 0-23S26-13 26 1C26 14 13 22 3 16C-8 24-26 16-26 1Z"/>
+  </defs>
+  <g id="profiles">
+    <g transform="rotate(13 277 210)">
+      <rect x="144" y="110" width="272" height="207" rx="57" fill="url(#sun)"/>
+      <ellipse cx="236" cy="177" rx="16" ry="23" fill="#502810"/>
+      <path d="M330 156Q311 162 298 178Q315 178 329 185" fill="none" stroke="#502810" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g transform="rotate(2 238 330)">
+      <rect x="79" y="231" width="320" height="201" rx="61" fill="#003924" opacity=".22" filter="url(#soft)"/>
+      <rect x="79" y="226" width="320" height="201" rx="61" fill="url(#cream)"/>
+      <g fill="#063e2a">
+        <ellipse cx="173" cy="313" rx="21" ry="33"/>
+        <ellipse cx="306" cy="313" rx="21" ry="33"/>
+      </g>
+      <path d="M218 341C224 365 254 365 261 341" fill="none" stroke="#063e2a" stroke-width="13" stroke-linecap="round"/>
+      <g fill="#ff947f">
+        <ellipse cx="136" cy="361" rx="25" ry="17"/>
+        <ellipse cx="343" cy="361" rx="25" ry="17"/>
+      </g>
+    </g>
+    <g xmlns:xlink="http://www.w3.org/1999/xlink">
+      <g fill="#593912" opacity=".23" filter="url(#soft)">
+        <use xlink:href="#paw" transform="translate(177 224) rotate(-6)"/>
+        <use xlink:href="#paw" transform="translate(323 237) rotate(8)"/>
+      </g>
+      <g fill="url(#cream)">
+        <use xlink:href="#paw" transform="translate(177 219) rotate(-6)"/>
+        <use xlink:href="#paw" transform="translate(323 232) rotate(8)"/>
+      </g>
+    </g>
+  </g>
+</svg>
