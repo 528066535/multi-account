@@ -932,6 +932,7 @@ export interface ManagerSnapshot {
   historyStarts?: Record<string, number>;
   activeGroupId: string | null;
   externalAgents: ExternalAgentRecord[];
+  codexEngines?: Record<string, boolean>;
   cueDirectChats?: CueDirectChatRecord[];
   proxyPools?: ProxyPool[];
   accountErrors?: AccountPageError[];

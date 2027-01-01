@@ -2273,7 +2273,7 @@ impl LocalMcpServerRuntime {
   }
 }
 
-async fn write_http_response(
+pub(crate) async fn write_http_response(
   stream: &mut TcpStream,
   status: &str,
   body: &str,
@@ -2288,7 +2288,7 @@ async fn write_http_response(
   stream.flush().await
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<String, String>, Vec<u8>), String> {
+pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<String, String>, Vec<u8>), String> {
   let mut buf = Vec::with_capacity(4096);
   let mut tmp = [0u8; 2048];
   let header_end = loop {

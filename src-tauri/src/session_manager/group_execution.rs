@@ -2057,15 +2057,29 @@ impl SessionManager {
               .join("\n");
             format!("{full_prompt}\n\n{file_notes}")
           };
-          group_transport::execute_local_cli_turn_cancellable(
-            agent,
-            &cli_prompt,
-            Some(self.subscribe_group_stop(group_id)),
-            |partial| {
-              let _ = prog_tx.send(partial);
-            },
-          )
-          .await
+          let server = {
+            let guard = self.inner.lock().await;
+            codex_brain::enabled(&guard.app_data_dir, agent)
+          };
+          if server {
+            let mut stop = self.subscribe_group_stop(group_id);
+            let uploads: Vec<_> = user_uploads_with_paths.iter().map(|(att,_)| att.clone()).collect();
+            tokio::select! {
+              _ = stop.changed() => Err("群聊已停止".into()),
+              result = self.codex_turn(app, agent, member_key, msg_id, Some(group_id),
+                &cli_prompt, &uploads, prog_tx.clone()) => result,
+            }
+          } else {
+            group_transport::execute_local_cli_turn_cancellable(
+              agent,
+              &cli_prompt,
+              Some(self.subscribe_group_stop(group_id)),
+              |partial| {
+                let _ = prog_tx.send(partial);
+              },
+            )
+            .await
+          }
         }
         #[cfg(not(desktop))]
         {

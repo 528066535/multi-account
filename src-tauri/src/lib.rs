@@ -1,6 +1,12 @@
 // Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0).
 mod agent_backend;
 #[cfg(desktop)]
+mod brain_memory;
+#[cfg(desktop)]
+mod codex_server;
+#[cfg(target_os = "macos")]
+mod cua_driver;
+#[cfg(desktop)]
 mod browser_bridge;
 mod desktop_tools;
 mod doc_extract;
@@ -3736,6 +3742,25 @@ async fn update_computer_use_settings(
 }
 
 #[tauri::command]
+async fn brain_control(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" || !matches!(webview.url().map_err(|e| e.to_string())?.host_str(), Some("localhost" | "tauri.localhost")) {
+    return Err("仅限本机管理界面".into());
+  }
+  #[cfg(desktop)]
+  { mgr.brain_control(&app, request).await }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, request);
+    Err("Codex 主脑仅在电脑端运行".into())
+  }
+}
+
+#[tauri::command]
 async fn stop_desktop_control(
   app: AppHandle,
   webview: tauri::Webview,
@@ -4878,6 +4903,7 @@ pub fn run() {
       test_mcp_server,
       pick_local_attachment_files,
       muse_folder,
+      brain_control,
       read_clipboard_image,
       convert_heic_to_jpeg,
       update_group_workflow,
@@ -4956,6 +4982,8 @@ pub fn run() {
         }
         extensions::on_app_exit();
         singbox_sidecar::shutdown_all();
+        #[cfg(desktop)]
+        session_manager::codex_brain::stop_all();
       }
       #[cfg(target_os = "macos")]
       if let tauri::RunEvent::Reopen {

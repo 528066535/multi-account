@@ -197,6 +197,7 @@ const APP_COMMANDS: &[&str] = &[
   "test_mcp_server",
   "pick_local_attachment_files",
   "muse_folder",
+  "brain_control",
   "stop_group_relay",
 ];
 
@@ -214,6 +215,14 @@ fn inject_local_build_env() {
 
 fn main() {
   inject_local_build_env();
+  if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+    use sha2::{Digest, Sha256};
+    let path = "resources/cua-driver/cua-driver";
+    println!("cargo:rerun-if-changed={path}");
+    if let Ok(bytes) = std::fs::read(path) {
+      println!("cargo:rustc-env=DIEHAO_BUNDLED_CUA_SHA256={:x}", Sha256::digest(bytes));
+    }
+  }
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     if matches!(arch.as_str(), "aarch64" | "x86_64") {

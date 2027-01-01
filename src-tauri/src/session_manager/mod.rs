@@ -92,6 +92,8 @@ mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
+#[cfg(desktop)]
+pub(crate) mod codex_brain;
 mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;
@@ -151,6 +153,8 @@ pub struct ManagerSnapshot {
   pub history_starts: HashMap<String, usize>,
   pub active_group_id: Option<String>,
   pub external_agents: Vec<ExternalAgentRecord>,
+  #[serde(default)]
+  pub codex_engines: HashMap<String, bool>,
   pub cue_direct_chats: Vec<CueDirectChatRecord>,
   pub proxy_pools: Vec<ProxyPool>,
   pub account_errors: Vec<AccountPageError>,
@@ -2893,6 +2897,12 @@ impl SessionManager {
       history_starts: locked.storage.history_starts(),
       active_group_id: locked.active_group_id.clone(),
       external_agents: locked.store.external_agents.clone(),
+      #[cfg(desktop)]
+      codex_engines: locked.store.external_agents.iter()
+        .filter(|agent| codex_brain::is_codex(agent) && Self::is_local_usable_external_agent(&locked.store, agent))
+        .map(|agent| (agent.id.clone(), codex_brain::enabled(&locked.app_data_dir, agent))).collect(),
+      #[cfg(not(desktop))]
+      codex_engines: HashMap::new(),
       cue_direct_chats: locked.store.cue_direct_chats.clone(),
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,

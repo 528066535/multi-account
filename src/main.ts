@@ -63,6 +63,8 @@ if (typeof window !== "undefined") {
 }
 import "./styles.css";
 import "./dropdowns.css";
+import { bindBrainApprovals } from "./brainApprovals";
+import { openBrainPanel } from "./brainPanel";
 import { bindDesktopDropdowns } from "./dropdowns";
 import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 const pluginsBridge = getAgentPluginsBridge();
@@ -2675,7 +2677,7 @@ const EXTERNAL_AGENT_PRESETS: Array<{
   },
   {
     presetId: "codex_cli",
-    label: "Codex CLI",
+    label: "Codex App Server",
     kind: "local_cli",
     name: "Codex-CLI",
     baseUrl: "",
@@ -4180,6 +4182,7 @@ function waitNextFramePainted(): Promise<void> {
 
 function computeDesktopOverlayShouldHide(): boolean {
   return (
+    Boolean(document.querySelector("dialog.brain-confirm[open], dialog.brain-panel[open]")) ||
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
     Boolean(pluginsBridge?.isPluginsModalOpen()) ||
@@ -8553,7 +8556,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
-              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+              <span class="wx-brand-tag ext">${state.codexEngines?.[ext.id] ? "Codex" : ext.kind === "openai_api" ? "API" : "CLI"}</span>
               ${renderExternalAgentLocationBadges(state, ext)}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
@@ -15622,7 +15625,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </select>
         `
         : "";
+    const localCodex = (state.externalAgents ?? []).filter(agent => state.codexEngines?.[agent.id] !== undefined);
     const modelTabHtml = `
+      ${localCodex.map(agent => `<div class="brain-entry">
+        <div><strong>${escapeHtml(agent.name)}</strong>
+          <small>${state.codexEngines?.[agent.id] ? "Codex App Server" : "Codex CLI"}</small>
+        </div>
+        ${renderBrainButton(agent.id)}
+        <button type="button" class="brain-chat" data-codex-chat="${escapeHtml(agent.id)}">${tHtml("打开对话")}</button>
+      </div>`).join("")}
       ${
         !isDesktop
           ? `<div class="brain-mobile-note">${tHtml("本机内置大脑仅在当前设备生效，不会覆盖电脑端大脑（如 Magpie）；远程控电脑请直接点击消息列表中的 💻 电脑 Agent。")}</div>${mobilePickHtml}`
@@ -18210,7 +18221,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(ext.name)}</span>
-              <span class="wx-brand-tag ext">${ext.kind === "openai_api" ? "API" : "CLI"}</span>
+              <span class="wx-brand-tag ext">${state.codexEngines?.[ext.id] ? "Codex" : ext.kind === "openai_api" ? "API" : "CLI"}</span>
               ${renderExternalAgentLocationBadges(state, ext)}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
@@ -19597,6 +19608,13 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   `;
 }
 
+function renderBrainButton(agentId: string, channel?: {channelId?:string; channelProvider?:string; groupId?:string}, label?: string): string {
+  return `<button type="button" class="btn" data-brain-panel="${escapeHtml(agentId)}"
+    data-brain-provider="${escapeHtml(channel?.channelProvider ?? "cli")}"
+    data-brain-channel="${escapeHtml(channel?.channelId ?? agentId)}"
+    data-brain-group="${escapeHtml(channel?.groupId ?? "")}">${escapeHtml(label ?? t("主脑与记忆"))}</button>`;
+}
+
 function renderExternalDirectStageCard(
   state: ManagerSnapshot,
   ext: ExternalAgentRecord,
@@ -19608,7 +19626,12 @@ function renderExternalDirectStageCard(
   const configuredKeys = isLocalBrainChannel ? getConfiguredLocalBrainKeys(state) : [];
   const primaryBrainTarget = isLocalBrainChannel ? getLocalBrainPrimaryTarget(state) : null;
   const hasBrainKeys = configuredKeys.length > 0 && Boolean(primaryBrainTarget);
-  const badgeHtml = remoteSt.isRemote
+  const codexId = primaryBrainTarget?.kind === "external" ? primaryBrainTarget.uuid : ext.id;
+  const isCodex = !remoteSt.isRemote && state.codexEngines?.[codexId] !== undefined;
+  const useServer = isCodex && state.codexEngines?.[codexId];
+  const badgeHtml = useServer
+    ? '<span class="brain-runtime">Codex App Server</span>'
+    : remoteSt.isRemote
     ? !remoteSt.allowed
       ? `<span class="cue-proto-pill offline">💻 ${escapeHtml(remoteSt.hostName)} · ${tHtml("暂不支持远程控制")}</span>`
       : `<span class="cue-proto-pill ${remoteSt.online ? (remoteSt.remoteControlEnabled ? "ok" : "warn") : "offline"}">💻 ${escapeHtml(remoteSt.hostName)} · ${
@@ -19652,13 +19675,15 @@ function renderExternalDirectStageCard(
     limitBannerHtml,
     extraHeaderActionsHtml: remoteSt.isRemote
       ? ""
-      : `<button id="ext-direct-edit-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("配置")}</button>`,
+      : `${isCodex ? renderBrainButton(codexId, { channelId: ext.id, channelProvider: pid }) : ""}<button id="ext-direct-edit-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("配置")}</button>`,
     emptyTitle: t("{0} 单聊已就绪", ext.name),
     emptyDesc: remoteSt.isRemote
       ? remoteSt.allowed
         ? t("通过端到端加密通道远程控制 {0}", remoteSt.hostName)
         : t("当前同步服务暂不支持跨设备远程控制电脑")
-      : ext.kind === "openai_api"
+      : useServer
+        ? t("对话会按话题接续。可让主脑询问 Muse、保存记忆或操作本机，重要操作需确认。")
+        : ext.kind === "openai_api"
         ? t("直接与该 OpenAI 兼容接口流式对话，支持多轮上下文、Markdown 渲染与文件附件。")
         : t("直接调用本地 CLI 成员对话（桌面端支持实时输出与停止中断）。"),
     isModal,
@@ -21956,6 +21981,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       return `<button class="im-group-badge-btn" data-open-im-settings="1" type="button" title="${escapeHtml(ch.name)}">${escapeHtml(lbl)}</button>`;
     })
     .join("");
+  const codexMembers = memberEntries.filter(m => m.ext && state.codexEngines?.[m.ext.id] !== undefined);
   const desktopHeaderHtml = `
     <div class="group-chat-header wx-group-header" data-wx-drag="1">
       <div class="group-header-main" data-wx-drag="1">
@@ -21967,6 +21993,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
+        ${codexMembers.map(m => renderBrainButton(m.ext!.id, { groupId: activeGroup.id },
+          codexMembers.length > 1 ? t("记忆") + " · " + m.alias : t("记忆"))).join("")}
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
         <button id="group-files-btn" class="wx-hdr-btn ${sharedFilesCount > 0 ? "active" : ""}" type="button" title="${tHtml("查看并转发本群已缓存的图片、视频与文件")}">${tHtml("群文件{0}", sharedFilesCount > 0 ? ` (${sharedFilesCount})` : "")}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
@@ -33733,6 +33761,37 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.supportsVisionDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
 
+  document.querySelectorAll<HTMLButtonElement>("[data-brain-panel]").forEach(button => {
+    button.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const agent = state.externalAgents.find(a => a.id === button.dataset.brainPanel);
+      if (!agent) return;
+      void openBrainPanel({
+        agentId: agent.id, name: agent.name, channelId: button.dataset.brainChannel,
+        channelProvider: button.dataset.brainProvider, groupId: button.dataset.brainGroup || undefined,
+      }, () => {
+        void invoke<ManagerSnapshot>("get_manager_state").then(next => {
+          if (acceptSnapshot(next)) rerenderPreservingScroll();
+        }).catch(err => showInlineNotice(String(err)));
+      });
+      syncDesktopOverlayActive();
+      document.querySelector("dialog.brain-panel")?.addEventListener("close", syncDesktopOverlayActive, { once: true });
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-codex-chat]").forEach(button => {
+    button.addEventListener("click", async () => {
+      if (modal.kind !== "brain" || modal.saving) return;
+      const uuid = button.dataset.codexChat;
+      if (!uuid || state.codexEngines?.[uuid] === undefined) return;
+      await setModal({kind:"none"});
+      changeDesktopTab("chats");
+      setChatPlatformFilter("all");
+      viewMode = "provider";
+      cueStageError = "";
+      await callCommand("switch_account", {providerId:"cli", uuid}, null);
+    });
+  });
+
   document.querySelector("#brain-open-direct-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "brain" || modal.saving) return;
     const channelId = getLocalBrainChannelId(state);
@@ -37507,6 +37566,7 @@ async function bootstrap(): Promise<void> {
       3000,
       "listen:ai-reply-notify"
     ),
+    withBootTimeout(bindBrainApprovals(syncDesktopOverlayActive), 3000, "listen:brain-approval"),
     withBootTimeout(
       listen<DesktopControlProgressPayload>("desktop-control-progress", (event) => {
     const evt = event.payload;

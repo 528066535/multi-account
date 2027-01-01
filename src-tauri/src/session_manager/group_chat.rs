@@ -872,6 +872,10 @@ impl SessionManager {
         locked.store.group_chats.insert(idx, removed);
         return Err(err);
       }
+      #[cfg(desktop)]
+      if let Err(err) = crate::brain_memory::forget_prefix(&locked.app_data_dir, &format!("group:{group_id}")) {
+        locked.notice = Some(err);
+      }
       let removed_msgs = removed.messages;
       self.mark_store_dirty();
       Self::spawn_self_hosted_event_push(
@@ -1281,6 +1285,16 @@ impl SessionManager {
       locked.store = previous;
       return Err(err);
     }
+    #[cfg(desktop)]
+    if removed_key.provider_id.is_cli() {
+      let mut prefixes = vec![format!("direct:cli:{norm_id}")];
+      prefixes.extend(locked.store.group_chats.iter().map(|g|format!("group:{}:{norm_id}",g.id)));
+      for key in prefixes {
+        if let Err(err) = crate::brain_memory::forget_prefix(&locked.app_data_dir, &key) {
+          locked.notice = Some(err);
+        }
+      }
+    }
     if locked.active_slot.as_ref().is_some_and(|s| s.account_key == removed_key) {
       locked.active_slot = None;
     }
@@ -1434,6 +1448,12 @@ impl SessionManager {
       locked.store.group_chats[idx].messages = prev;
       return Err(err);
     }
+    #[cfg(desktop)]
+    for member in &locked.store.group_chats[idx].members {
+      if member.provider_id.is_cli() {
+        crate::brain_memory::forget_thread(&locked.app_data_dir, &format!("group:{group_id}:{}",member.uuid))?;
+      }
+    }
     self.mark_store_dirty();
     if let Ok(mut map) = self.group_webview_interactions.lock() {
       for m in &prev {
@@ -1490,6 +1510,12 @@ impl SessionManager {
       g.thread_bindings = prev_bindings;
       g.shared_context = prev_ctx;
       return Err(err);
+    }
+    #[cfg(desktop)]
+    for member in &locked.store.group_chats[idx].members {
+      if member.provider_id.is_cli() {
+        crate::brain_memory::forget_thread(&locked.app_data_dir, &format!("group:{group_id}:{}",member.uuid))?;
+      }
     }
     self.mark_store_dirty();
     if let Ok(mut map) = self.group_webview_interactions.lock() {

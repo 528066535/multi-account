@@ -1472,7 +1472,7 @@ where
 }
 
 #[cfg(desktop)]
-fn build_augmented_path() -> Option<String> {
+pub(crate) fn build_augmented_path() -> Option<String> {
   #[cfg(unix)]
   {
     let cur = std::env::var("PATH").unwrap_or_default();
