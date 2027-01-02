@@ -31,16 +31,27 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === 'local_network_history' || cmd === 'get_im_channel_statuses') return [];
     if (cmd === 'muse_folder') {
       (window.folderActions ||= []).push(args.action);
-      if (args.action === 'status') return {workspaces:window.workspaces || {}, sessions:window.folders || []};
+      if (args.action === 'status') {
+        if (window.stubMuse && window.autoConnect !== false && !window.paused && !(window.folders || []).length) {
+          window.folders = [{uuid:window.stubMuse.uuid, folder:'demo', phase:'connected',
+                             detail:'离线测试', remembered:true, wide:true, requests:0}];
+        }
+        return {workspaces:window.workspaces || {}, sessions:window.folders || []};
+      }
       if (args.uuid !== window.stubMuse.uuid) throw Error('Unexpected Muse account');
       if (args.action === 'choose') window.workspaces = {[args.uuid]:'/tmp/demo'};
       if (args.action === 'forget') window.workspaces = {};
-      if (args.action === 'connect' || args.action === 'connectAll') {
-        window.folders = [{ uuid: args.uuid, folder: 'demo', phase: 'local', detail: '离线测试',
-                            wide:args.action==='connectAll', requests:0 }];
+      if (args.action === 'resume' || args.action === 'connect' || args.action === 'connectAll') {
+        window.paused = false;
+        window.folders = [{uuid:args.uuid, folder:'demo', phase:'connected',
+                           detail:'离线测试', remembered:true, wide:true, requests:0}];
       }
       if (args.action === 'preview') return {entries: [{name:'试验.txt', is_dir:false}]};
-      if (args.action === 'stop') window.folders = [];
+      if (args.action === 'stop') {
+        window.paused = true;
+        window.folders = [{uuid:args.uuid, folder:'demo', phase:'local',
+                           detail:'已暂停', remembered:true, wide:true, requests:0}];
+      }
       return null;
     }
     if (cmd === 'plugin:event|listen') return 1;
@@ -125,6 +136,25 @@ def test_dialogs(page):
     print(f'OK: {len(tabs)} settings tabs, stalled frames and IPC, 20 cycles, account dialog and Escape')
 
 
+def test_web_default_folder(page):
+    page.route('**/*', intercept)
+    page.add_init_script(BOOT + """
+      window.stubMuse = {providerId:'muse', uuid:'mock-web', alias:'Demo',
+                         authState:'authenticated', lightweightChat:false, createdAtMs:1};
+    """)
+    page.goto('http://ui.test/')
+    page.click('#settings-btn')
+    page.click('[data-settings-tab=computer]')
+    row = page.locator('.muse-folder-row').filter(has_text='Demo')
+    row.locator('[data-muse-folder=choose]').click()
+    row.locator('span[title^="/tmp/demo"]').wait_for()
+    assert not page.evaluate("window.folderActions.some(x=>['connect','connectAll'].includes(x))")
+    row.locator('[data-muse-folder=forget]').click()
+    row.locator('span[title^="/tmp/demo"]').wait_for(state='detached')
+    assert not page.evaluate("window.commands.includes('send_direct_message') || window.rejected")
+    print('OK: web account default folder can be selected and cleared independently')
+
+
 def test_muse_folder(page):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -145,60 +175,65 @@ def test_muse_folder(page):
     entry = page.locator('#cue-direct-input')
     entry.fill('保留原草稿')
     bottom = entry.bounding_box()['y']
+    page.wait_for_selector('.muse-folder-tool[data-phase=connected]')
     trigger.click()
-    assert menu.is_visible() and page.locator('[data-muse-folder=connectAll]').is_visible()
-    assert not page.locator('[data-muse-folder=connect]').count()
+    assert menu.is_visible() and page.locator('[data-muse-folder=stop]').is_visible()
+    assert not page.locator('[data-muse-folder=connect], [data-muse-folder=connectAll]').count()
     assert entry.bounding_box()['y'] == bottom
     assert menu.bounding_box()['y'] + menu.bounding_box()['height'] <= trigger.bounding_box()['y']
     entry.click()
     assert not menu.is_visible()
     trigger.focus()
     page.keyboard.press('ArrowDown')
-    assert page.evaluate("document.activeElement.dataset.museFolder") == 'connectAll'
-    page.keyboard.press('ArrowDown')
     assert page.evaluate("document.activeElement.dataset.museFolder") == 'choose'
+    page.keyboard.press('ArrowDown')
+    assert page.evaluate("document.activeElement.dataset.museFolder") == 'preview'
     page.keyboard.press('Escape')
     assert not menu.is_visible()
     assert page.evaluate("document.activeElement.dataset.museFolder") == 'toggle'
 
-    def disconnect():
+    def pause():
         trigger.click()
         page.click('[data-muse-folder=stop]')
-        page.wait_for_function("!document.querySelector('.muse-folder-tool').dataset.phase")
+        page.wait_for_selector('.muse-folder-tool[data-phase=local]')
         assert not menu.is_visible()
 
-    # Connecting all folders must work without opening a picker.
-    trigger.click()
-    page.click('[data-muse-folder=connectAll]')
-    page.wait_for_selector('.muse-folder-tool[data-phase=local]')
-    assert not page.evaluate("window.folderActions.includes('choose')")
-    assert not menu.is_visible() and not page.locator('.cue-direct-composer .muse-folder-bar').count()
-    assert entry.bounding_box()['y'] == bottom
     trigger.click()
     assert page.locator('.muse-menu-status').inner_text().find('离线测试') >= 0
     page.click('[data-muse-folder=preview]')
     page.wait_for_function("document.querySelector('#cue-direct-input').value.includes('试验.txt')", timeout=3000)
     assert page.input_value('#cue-direct-input').startswith('保留原草稿')
     assert not menu.is_visible()
-    disconnect()
+    pause()
 
     trigger.click()
     page.click('[data-muse-folder=choose]')
-    page.wait_for_selector('[data-muse-folder=connect]', timeout=4000)
-    assert page.locator('.muse-menu-caption').get_attribute('title') == '/tmp/demo'
+    page.wait_for_selector('.muse-menu-caption[title="/tmp/demo"]', timeout=4000)
+    if not menu.is_visible():
+        trigger.click()
+    assert menu.locator('.muse-menu-caption[title]').get_attribute('title') == '/tmp/demo'
+    assert any(label in trigger.get_attribute('title') for label in ['默认文件夹已设置', 'Default folder set', '已暂停', 'Paused'])
+    assert any(label in menu.inner_text() for label in ['新建、编辑', 'create, edit'])
+    assert not page.evaluate("window.folderActions.includes('connect')")
+    assert menu.locator('[role="menuitem"]').first.get_attribute('data-muse-folder') == 'choose'
     assert not trigger.inner_text().strip() and trigger.bounding_box()['width'] == initial['width']
-    page.click('[data-muse-folder=connect]')
-    page.wait_for_selector('.muse-folder-tool[data-phase=local]')
+    page.click('[data-muse-folder=resume]')
+    page.wait_for_selector('.muse-folder-tool[data-phase=connected]')
     assert not menu.is_visible()
-    assert any(label in trigger.get_attribute('title') for label in ['仅工作区', 'Workspace only'])
-    disconnect()
+    assert any(label in trigger.get_attribute('title') for label in ['本机文件已连接', 'Local files connected'])
+    trigger.click()
+    assert any(label in menu.inner_text() for label in ['电脑控制开启后自动连接', 'Connects automatically while computer control is on'])
+    assert any(label in menu.inner_text() for label in ['新建、编辑', 'create, edit'])
+    assert any(label in menu.inner_text() for label in ['暂停本机文件', 'Pause local files'])
+    trigger.click()
+    pause()
     trigger.click()
     page.click('[data-muse-folder=forget]')
-    page.wait_for_selector('[data-muse-folder=connect]', state='detached')
-    assert not page.locator('.muse-menu-caption').count()
+    page.wait_for_selector('.muse-menu-caption[title]', state='detached')
+    assert not menu.locator('.muse-menu-caption[title]').count()
     assert not page.evaluate("window.commands.includes('send_direct_message') || window.rejected")
     assert not errors, errors
-    print('OK: compact menu, keyboard, dismissal, fixed layout, direct access and optional workspace')
+    print('OK: compact menu, keyboard, dismissal, fixed layout, auto-connect and optional workspace')
 
 
 if __name__ == '__main__':
@@ -206,6 +241,7 @@ if __name__ == '__main__':
         browser = pw.webkit.launch(executable_path=os.getenv('WEBKIT_EXECUTABLE'))
         try:
             test_dialogs(browser.new_page(viewport={'width':1152, 'height':760}))
+            test_web_default_folder(browser.new_page(viewport={'width':1152, 'height':760}))
             test_muse_folder(browser.new_page(viewport={'width':1152, 'height':760}))
         finally:
             browser.close()

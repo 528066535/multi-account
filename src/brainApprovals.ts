@@ -40,7 +40,9 @@ export async function bindBrainApprovals(syncOverlay: () => void): Promise<void>
     dialog.querySelector("header")!.textContent = (request.muse ? tr("Muse 后台操作", "Muse window control") : tr("主脑请求确认", "Approval requested")) + " · " + request.name;
     dialog.querySelector("h2")!.textContent = request.title;
     dialog.querySelector("pre")!.textContent = request.detail;
-    dialog.querySelector("p")!.textContent = request.muse
+    dialog.querySelector("p")!.textContent = request.muse && request.title === "Muse 本机文件操作"
+      ? tr("请核对文件路径和修改内容。操作结果会回传给此 Muse。", "Review the file path and changes. This Muse will receive the result.")
+      : request.muse
       ? tr("操作结果可能包含窗口标题、控件文字或截图，会回传给此 Muse。请核对目标与内容。", "This Muse may receive window titles, text or screenshots. Check the target and content first.")
       : request.allowTurn
       ? tr("操作结果可能包含窗口文字或截图，将交给当前 Codex 模型。本轮授权仅适用于同一目标和操作类型。",

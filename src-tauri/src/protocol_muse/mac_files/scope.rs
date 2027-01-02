@@ -1,10 +1,11 @@
 //! Every workspace or explicitly approved directory owns an open descriptor.
 //! Resolve every component relative to an open descriptor with no symlink following.
+pub(crate) mod local;
 use rustix::fs::{open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
 use serde_json::{json, Value};
 use std::{
   fs::File,
-  io::Read,
+  io::{Read, Seek, SeekFrom},
   os::unix::fs::MetadataExt,
   path::{Component, Path, PathBuf},
 };
@@ -117,6 +118,11 @@ fn absolute_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl Folder {
+  pub(super) fn identity(&self) -> Result<(u64, u64), String> {
+    let meta = self.root.metadata().map_err(|_| DIR_FAIL)?;
+    Ok((meta.dev(), meta.ino()))
+  }
+
   pub fn open(path: &Path) -> Result<Self, String> {
     if !path.is_absolute() {
       return Err(NO_ACCESS.into());
@@ -294,6 +300,18 @@ impl Folder {
       .as_u64()
       .unwrap_or(MAX_BYTES as u64)
       .clamp(1, MAX_BYTES as u64) as usize;
+    let offset = args
+      .get("offset")
+      .or_else(|| args.get("next_offset"))
+      .and_then(Value::as_u64)
+      .unwrap_or(0);
+    if offset > meta.len() {
+      return Err("读取位置超出文件末尾".into());
+    }
+    let mut file = file;
+    file
+      .seek(SeekFrom::Start(offset))
+      .map_err(|_| "读取失败")?;
     let mut bytes = vec![];
     file
       .take((cap + 1) as u64)
@@ -302,8 +320,10 @@ impl Folder {
     if bytes.contains(&0) {
       return Err("只支持 UTF-8 文本文件".into());
     }
-    let truncated = bytes.len() > cap;
-    bytes.truncate(cap);
+    let truncated = bytes.len() > cap || offset + (bytes.len() as u64) < meta.len();
+    if bytes.len() > cap {
+      bytes.truncate(cap);
+    }
     let text = match std::str::from_utf8(&bytes) {
       Ok(text) => text,
       Err(err) if truncated && err.error_len().is_none() => {
@@ -314,7 +334,11 @@ impl Folder {
     if text.contains("PRIVATE KEY-----") {
       return Err(NO_ACCESS.into());
     }
-    Ok(json!({"ok":true,"path":rel,"content":text,"truncated":truncated,"bytes":meta.len()}))
+    let mut result = json!({"ok":true,"path":rel,"content":text,"truncated":truncated,"bytes":meta.len(),"offset":offset});
+    if truncated {
+      result["next_offset"] = json!(offset + text.len() as u64);
+    }
+    Ok(result)
   }
 }
 
@@ -426,6 +450,11 @@ mod tests {
     let data = folder.read(&file, &json!({"max_bytes":7})).unwrap();
     assert_eq!(data["content"], "一二");
     assert_eq!(data["truncated"], true);
+    let rest = folder
+      .read(&file, &json!({"offset": data["next_offset"], "max_bytes":32}))
+      .unwrap();
+    assert_eq!(rest["content"], "三\nhello");
+    assert_eq!(rest["truncated"], false);
   }
   #[test]
   fn no_parent_absolute_hidden_or_link_access() {

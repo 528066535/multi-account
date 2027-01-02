@@ -1,5 +1,6 @@
 /* Modified by 528066535 for multi-account, based on ldjx7/multi-agent-account-manager v0.10.0 (Apache-2.0). */
 :root {
+  color-scheme: light;
   --rail-bg: #ededed;
   --rail-hover: #e3e3e3;
   --rail-active: var(--primary-soft);
@@ -31,8 +32,10 @@
   --bg-soft: var(--rail-bg);
   --surface: var(--list-bg);
   --card-bg: var(--list-bg);
+  --bg-card: var(--list-bg);
   --panel-bg: var(--stage-bg);
   --text: var(--text-main);
+  --text-primary: var(--text-main);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 13.5px;
   color: var(--text-main);
@@ -975,16 +978,16 @@ body,
   line-height: 1;
   padding: 2px 4.5px;
   border-radius: 4px;
-  background: #f1f5f9;
-  color: #64748b;
-  border: 1px solid #e2e8f0;
+  background: var(--card-hover);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
   flex-shrink: 0;
 }
 
 .account-row.active .shortcut-pill {
-  background: #e0edff;
-  color: #0064e0;
-  border-color: #bcd9ff;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 36%, var(--border));
 }
 
 .proxy-pill {
@@ -1090,7 +1093,7 @@ body,
   min-width: 42px;
   height: 4px;
   border-radius: 999px;
-  background: #e2e8f0;
+  background: var(--border);
   overflow: hidden;
 }
 
@@ -1118,7 +1121,7 @@ body,
 .quota-plan-label {
   font-size: 11.5px;
   font-weight: 560;
-  color: #334155;
+  color: var(--text-sub);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1358,9 +1361,9 @@ body,
   margin: 0 10px 10px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: #f8fafc;
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+  background: var(--choice-bg, var(--list-bg));
+  border: 1px solid var(--choice-border, var(--border-strong));
+  box-shadow: var(--choice-shadow, 0 6px 18px rgba(15, 23, 42, 0.08));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1371,15 +1374,15 @@ body,
 }
 
 .download-toast.success {
-  background: #ecfdf5;
-  border-color: #a7f3d0;
-  color: #065f46;
+  background: color-mix(in srgb, var(--online) 14%, var(--list-bg));
+  border-color: color-mix(in srgb, var(--online) 36%, var(--border));
+  color: var(--online);
 }
 
 .download-toast.error {
   background: var(--danger-soft);
-  border-color: #fecaca;
-  color: #b91c1c;
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--border));
+  color: var(--danger);
 }
 
 .download-toast-text {
@@ -1392,7 +1395,7 @@ body,
 
 .download-toast-action {
   border: 1px solid currentColor;
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--card-hover);
   color: inherit;
   border-radius: 6px;
   padding: 3px 8px;
@@ -1404,7 +1407,7 @@ body,
 }
 
 .download-toast-action:hover {
-  background: #ffffff;
+  background: var(--list-bg);
 }
 
 .download-toast-close {
@@ -1525,7 +1528,7 @@ body,
   padding: 4px 7px;
   border-radius: 5px;
   background: var(--text-main);
-  color: #ffffff;
+  color: var(--list-bg);
   font-size: 11px;
   white-space: nowrap;
   pointer-events: none;
@@ -1537,7 +1540,7 @@ body,
   font-weight: 550;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
-  background: #ffffff;
+  background: var(--list-bg);
   color: var(--text-main);
   display: inline-flex;
   align-items: center;
@@ -1552,13 +1555,13 @@ body,
 }
 
 .mini-btn:hover:not(:disabled) {
-  background: #f8fafc;
-  border-color: #94a3b8;
+  background: var(--card-hover);
+  border-color: var(--text-muted);
 }
 
 .mini-btn:active:not(:disabled) {
   transform: scale(0.96);
-  background: #eef2f7;
+  background: var(--rail-hover);
 }
 
 .mini-btn:focus-visible {
@@ -1631,7 +1634,7 @@ body,
 .modal-card {
   min-width: 0;
   max-width: 100%;
-  background: #ffffff;
+  background: var(--list-bg);
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 16px;
@@ -1661,7 +1664,7 @@ body,
   border-radius: 9px;
   font-size: 13px;
   color: var(--text-main);
-  background: #f8fafc;
+  background: var(--stage-bg);
   outline: none;
   user-select: text;
   -webkit-user-select: text;
@@ -1673,7 +1676,7 @@ body,
 }
 
 .modal-input:focus {
-  background: #ffffff;
+  background: var(--list-bg);
   border-color: var(--primary);
   box-shadow: 0 0 0 3px var(--primary-soft);
 }
@@ -1702,7 +1705,7 @@ body,
   padding: 0 14px;
   border-radius: 8px;
   border: 1px solid var(--border-strong);
-  background: #ffffff;
+  background: var(--list-bg);
   color: var(--text-main);
   font-size: 12.5px;
   font-weight: 560;
@@ -2329,7 +2332,7 @@ body,
 .update-version-pill {
   padding: 2px 7px;
   border-radius: 6px;
-  background: #f1f5f9;
+  background: var(--card-hover);
   color: var(--text-main);
   font-size: 11.5px;
   font-weight: 600;
@@ -2337,7 +2340,7 @@ body,
 }
 
 .update-version-pill.latest {
-  background: #e6f0ff;
+  background: var(--primary-soft);
   color: var(--primary);
 }
 
@@ -2354,7 +2357,7 @@ body,
   padding: 8px 10px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: #f8fafc;
+  background: var(--stage-bg);
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-sub);
@@ -2926,8 +2929,10 @@ body,
   --bg-soft: var(--rail-bg);
   --surface: var(--list-bg);
   --card-bg: var(--list-bg);
+  --bg-card: var(--list-bg);
   --panel-bg: var(--stage-bg);
   --text: var(--text-main);
+  --text-primary: var(--text-main);
 }
 
 :root[data-custom-accent] {
@@ -3429,24 +3434,24 @@ body,
 }
 
 :root[data-theme="dark"] .avatar.pending-identity {
-  background: #232d42;
-  color: #94a3b8;
+  background: var(--card-hover);
+  color: var(--text-muted);
 }
 
 :root[data-theme="dark"] .status-dot {
-  border-color: #1a2130;
+  border-color: var(--list-bg);
 }
 
 :root[data-theme="dark"] .shortcut-pill {
-  background: #232d42;
+  background: var(--card-hover);
   border-color: var(--border-strong);
   color: var(--text-sub);
 }
 
 :root[data-theme="dark"] .account-row.active .shortcut-pill {
-  background: rgba(59, 130, 246, 0.24);
-  border-color: rgba(96, 165, 250, 0.45);
-  color: #93c5fd;
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  color: var(--primary);
 }
 
 :root[data-theme="dark"] .proxy-pill {
@@ -3526,7 +3531,7 @@ body,
 
 :root[data-theme="dark"] .quota-bar-track,
 :root[data-theme="dark"] .mini-quota-track {
-  background: #28334b;
+  background: var(--border-strong);
 }
 
 :root[data-theme="dark"] .reorder-btn:hover:not(:disabled),
@@ -3556,13 +3561,13 @@ body,
 }
 
 :root[data-theme="dark"] .update-version-pill {
-  background: #232d42;
+  background: var(--card-hover);
   color: var(--text-main);
 }
 
 :root[data-theme="dark"] .update-version-pill.latest {
-  background: rgba(59, 130, 246, 0.24);
-  color: #93c5fd;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 :root[data-theme="dark"] .update-outcome-box,
@@ -3585,18 +3590,19 @@ body,
 }
 
 :root[data-theme="dark"] .download-toast {
-  background: #1d2638;
-  border-color: var(--border-strong);
+  background: var(--choice-bg, var(--list-bg));
+  border-color: var(--choice-border, var(--border-strong));
   color: var(--text-main);
 }
 
 :root[data-theme="dark"] .download-toast-action {
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--card-hover);
 }
 
 :root[data-theme="dark"] .copy-cookie-btn:is(:hover, :focus-visible, .copied)::after {
-  background: #0b101b;
-  border: 1px solid var(--border-strong);
+  background: var(--choice-bg, var(--list-bg));
+  color: var(--text-main);
+  border: 1px solid var(--choice-border, var(--border-strong));
 }
 
 :root[data-theme="dark"] .rail-util-btn.has-update {
@@ -3692,7 +3698,7 @@ body,
   font-size: 11.5px;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
-  background: #f8fafc;
+  background: var(--stage-bg);
   border: 1px solid var(--border);
   color: var(--text-sub);
 }
@@ -3725,7 +3731,7 @@ body,
 }
 
 :root[data-theme="dark"] .cookie-detail-box {
-  background: #131b2b;
+  background: var(--stage-bg);
   border-color: var(--border-strong);
   color: var(--text-sub);
 }
@@ -5213,16 +5219,16 @@ body,
   padding: 1px 7px;
   margin: 0 2px;
   border-radius: 999px;
-  background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
+  background: var(--primary-soft);
+  color: var(--primary);
   font-size: 0.92em;
   font-weight: 600;
   line-height: 1.4;
 }
 
 :root[data-theme="dark"] .group-mention-tag {
-  background: rgba(96, 165, 250, 0.2);
-  color: #93c5fd;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .group-msg.user .group-mention-tag {
@@ -5684,8 +5690,8 @@ button.group-round-chip {
   bottom: calc(100% + 6px);
   padding: 4px 8px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.9);
-  color: #ffffff;
+  background: var(--text-main);
+  color: var(--list-bg);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.2;
@@ -5713,20 +5719,21 @@ button.group-round-chip {
 }
 
 :root[data-theme="dark"] .group-pin-icon-btn {
-  background: rgba(30, 41, 59, 0.94);
-  border-color: rgba(148, 163, 184, 0.24);
-  color: #cbd5e1;
+  background: var(--choice-bg, var(--list-bg));
+  border-color: var(--border);
+  color: var(--text-sub);
 }
 
 :root[data-theme="dark"] .group-pin-icon-btn:hover {
-  color: #60a5fa;
-  border-color: rgba(96, 165, 250, 0.45);
-  background: rgba(59, 130, 246, 0.18);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  background: var(--primary-soft);
 }
 
 :root[data-theme="dark"] .group-pin-icon-btn[data-tooltip]::after {
-  background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: var(--choice-bg, var(--list-bg));
+  color: var(--text-main);
+  border: 1px solid var(--choice-border, var(--border));
 }
 
 .group-knowledge-modal-card {
@@ -5952,11 +5959,11 @@ button.group-round-chip {
 }
 
 :root[data-theme="dark"] .modal-textarea {
-  background: rgba(15, 23, 42, 0.72);
+  background: var(--stage-bg);
 }
 
 :root[data-theme="dark"] .modal-textarea:focus {
-  background: #0f172a;
+  background: var(--list-bg);
 }
 
 :root[data-theme="dark"] .mini-btn.danger-text {
@@ -7753,7 +7760,7 @@ button.group-round-chip {
 
 :root[data-theme="dark"] .qq-head-add-btn,
 :root[data-theme="dark"] .qq-head-manage-btn {
-  background: #1e293b;
+  background: var(--card-hover);
 }
 
 .desktop-shell.wx-desktop {
@@ -9183,8 +9190,8 @@ button.group-round-chip {
   height: 16px;
   padding: 1px;
   border-radius: 5px;
-  background: #ffffff;
-  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: var(--list-bg);
+  border: 1px solid var(--border);
   box-shadow: 0 1px 2px rgba(0,0,0,.08);
   display: inline-flex;
   align-items: center;
@@ -9194,8 +9201,8 @@ button.group-round-chip {
 }
 
 :root[data-theme="dark"] .wx-micro-badge {
-  background: #1e293b;
-  border-color: rgba(255, 255, 255, 0.16);
+  background: var(--list-bg);
+  border-color: var(--border-strong);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
 }
 
@@ -9797,17 +9804,17 @@ button.group-round-chip {
   pointer-events: none;
   border-radius: 10px;
   padding: 10px 11px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  color: #111827;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  background: var(--choice-bg, var(--list-bg));
+  border: 1px solid var(--choice-border, var(--border));
+  color: var(--text-main);
+  box-shadow: var(--choice-shadow, 0 10px 28px rgba(15, 23, 42, 0.14));
 }
 
 :root[data-theme="dark"] .wx-quota-popover {
-  background: #1e2534;
-  border-color: #334155;
-  color: #e5e7eb;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  background: var(--choice-bg, var(--list-bg));
+  border-color: var(--choice-border, var(--border));
+  color: var(--text-main);
+  box-shadow: var(--choice-shadow, 0 12px 32px rgba(0, 0, 0, 0.45));
 }
 
 .wx-quota-popover-head {
@@ -9817,11 +9824,11 @@ button.group-round-chip {
   gap: 8px;
   padding-bottom: 7px;
   margin-bottom: 7px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid var(--border);
 }
 
 :root[data-theme="dark"] .wx-quota-popover-head {
-  border-bottom-color: #2f3a4f;
+  border-bottom-color: var(--border);
 }
 
 .wx-quota-popover-title-wrap {
@@ -11540,8 +11547,8 @@ button.group-round-chip {
   max-width: min(460px, calc(100vw - 360px));
   padding: 0 10px 0 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(15, 23, 42, 0.1);
+  background: var(--glass-surface-strong, var(--list-bg));
+  border: 1px solid var(--border);
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -11549,17 +11556,17 @@ button.group-round-chip {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #1f2937;
+  color: var(--text-main);
   z-index: 95;
   animation: maam-fade-in 0.16s ease-out;
 }
 
 :root[data-theme="dark"] .desktop-shell.wx-desktop > .wx-top-toast,
 :root[data-theme="dark"] .wx-mobile > .wx-top-toast {
-  background: rgba(38, 38, 38, 0.96);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: var(--glass-surface-strong, var(--list-bg));
+  border-color: var(--border);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  color: #f3f4f6;
+  color: var(--text-main);
 }
 
 .wx-desktop > .wx-top-toast.is-error,
@@ -13954,9 +13961,9 @@ body.wx-col-resizing * {
   max-width: min(460px, calc(100vw - 32px));
   padding: 7px 10px 7px 12px;
   border-radius: 999px;
-  background: var(--bg-card, #ffffff);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  background: var(--choice-bg, var(--list-bg));
+  border: 1px solid color-mix(in srgb, var(--danger) 42%, var(--border));
+  box-shadow: var(--choice-shadow, 0 8px 24px rgba(0, 0, 0, 0.14));
   font-size: 12.5px;
 }
 
@@ -14409,8 +14416,8 @@ body.wx-col-resizing * {
 
 :root[data-theme="dark"] .wx-top-toast {
   background: var(--glass-surface-strong);
-  border-color: rgba(255, 255, 255, 0.12);
-  color: #f1f5f9;
+  border-color: var(--border);
+  color: var(--text-main);
 }
 
 :root[data-platform="windows"] .wx-desktop > .inline-modal .modal-card,
@@ -14419,7 +14426,7 @@ body.wx-col-resizing * {
 :root[data-perf-mode="true"] .wx-desktop > .inline-modal .modal-card,
 :root[data-perf-mode="true"] .wx-desktop .wx-plus-menu,
 :root[data-perf-mode="true"] .wx-desktop > .wx-top-toast {
-  background: #ffffff;
+  background: var(--list-bg);
   border-color: var(--border-strong);
 }
 
@@ -20996,7 +21003,7 @@ html[data-theme="dark"] .pool-warn-hint {
 :root[data-platform="macos"] .wx-desktop > .inline-modal .modal-card {
   -webkit-backdrop-filter:none;
   backdrop-filter:none;
-  background:#fff;
+  background:var(--list-bg);
 }
 :root[data-platform="macos"][data-theme="dark"] .wx-desktop > .inline-modal .modal-card {
   background:var(--list-bg);

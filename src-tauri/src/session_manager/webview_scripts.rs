@@ -2457,7 +2457,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
         if (ac.status === 'proxy_error') {
           return makePageError('proxy:代理或风控拦截 (HTTP 403)，请更换代理后刷新');
         }
-        return makePageError(isDegradedMuseSettings ? '登录态异常，请退出或清理重登' : '页面出错，请检查代理或刷新重试');
+        return makePageError(isDegradedMuseSettings ? '登录态异常，请退出或清理重登' : '页面出错，请刷新重试');
       }
       if (!/^\/(settings|profile|account)\b/.test(path) && (!ac || ac.status !== 'ok')) {
         return makeLoading();
@@ -3875,7 +3875,7 @@ pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, pro
         return /^(?:重试|Try again|退出|Log out)$/i.test(label);
       });
       if (/^\/blocked\b/.test(path) || (/(?:^|\n)\s*(?:出错了|Something went wrong|Application Error|应用出错)\s*(?:\n|$)/.test(bodyTxt) && hasRetryBtn)) {
-        return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请检查代理或清理重登' });
+        return JSON.stringify({ ok: false, status: 'page_error', error: '该账号页面出错，请刷新或清理重登' });
       }
       if (host.includes('hark.com')) {
         const tabs = Array.from(document.querySelectorAll('button, a, [role="tab"]'));

@@ -572,10 +572,15 @@ function computeSameIpRiskMap(snapshot: ManagerSnapshot): Map<string, SameIpRisk
   return result;
 }
 
+function looksLikeProxyOrWafError(text: string): boolean {
+  return /代理|proxy|vpn|风控|waf|cloudflare|更换代理/i.test(text);
+}
+
 function parseAccountPageErrorDisplay(raw: string | null): { isProxyError: boolean; text: string } {
   if (!raw) return { isProxyError: false, text: "" };
   if (raw.startsWith("proxy:")) {
-    return { isProxyError: true, text: raw.slice("proxy:".length).trim() };
+    const text = raw.slice("proxy:".length).trim();
+    return { isProxyError: looksLikeProxyOrWafError(text), text };
   }
   return { isProxyError: false, text: raw };
 }

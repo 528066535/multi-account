@@ -10,7 +10,7 @@ Switch between AI accounts in one desktop window. Each Muse account can have its
 
 Enable computer control in Settings. Describe the task in a Muse protocol chat or address one Muse in a group. In the embedded Muse web view, select **后台操作** to add instructions to the draft, review it and send it. The standalone Muse website has no connection to this driver.
 
-Choose **Auto All (including Muse window actions)** in Settings → Computer control to run window actions without per-step confirmation in Muse protocol chats and groups. On the embedded website, click **后台操作** and send the draft to start an automatic task for up to 10 minutes in that chat. Navigation, a rejection or a new ordinary message ends that task. Other policies retain confirmation prompts. The driver uses macOS Accessibility to interact with the selected window. A protocol chat can request a screenshot with Screen Recording permission. Web chats receive text only. Disconnect read-only folder sharing before using window controls. Background input support varies by app. Press ⌘⇧Esc to stop.
+Choose **Auto All (including Muse window actions)** in Settings → Computer control to run window actions without per-step confirmation in Muse protocol chats and groups. On the embedded website, click **后台操作** and send the draft to start an automatic task for up to 10 minutes in that chat. Navigation, a rejection or a new ordinary message ends that task. Other policies retain confirmation prompts. The driver uses macOS Accessibility to interact with the selected window. A protocol chat can request a screenshot with Screen Recording permission. Web chats receive text only. Background input support varies by app. Press ⌘⇧Esc to stop.
 
 ## Codex brain
 
@@ -18,25 +18,22 @@ The brain is hidden by default. To restore it, enable **Show the brain shortcut 
 
 The local Codex member uses App Server for persistent per-topic sessions. Open **Brain & memory** to manage saved context and switch back to classic CLI. Approved tools can consult Muse accounts and control Mac windows through cua-driver 0.73.7. See the [setup and test guide in Chinese](docs/codex-brain.md).
 
-## Share local files with Muse
+## Local files and commands in Muse
 
-1. Enable local computer control in Settings. This global switch also affects other assistants that support computer control.
-2. Open a Muse account in protocol chat mode. Click the folder icon beside the paperclip.
-3. Choose **Connect all folders** to start without picking a directory. To limit access to one project, choose **Set workspace…** and then **Connect workspace only**.
-4. Check the account and folder in the confirmation dialog. When a green dot appears, ask Muse to list the top level of the workspace or summarize the build instructions in `README.md`.
-5. Choose **Disconnect** in the same menu when finished. Quitting the app also ends access. Your workspace path stays on this Mac.
+Turn on computer control in Settings → Computer control. Diehao then connects the **叠号 Mac** node for each signed-in Muse account. No separate connect step or per-file approval is required.
 
-| Scope | How paths resolve |
-| --- | --- |
-| Workspace only | Access stays within the selected folder and its subdirectories. |
-| All folders | Relative paths start in the workspace, or the home directory if no workspace is set. Use `~/` or an absolute path for other locations. |
+Choose a default folder for each Muse account in Settings, or with the folder icon beside the paperclip. Relative paths start there. If no folder is selected, they start in the home directory. Explicit absolute paths and `~/` take priority.
 
-**Review the folder before granting access.** The file integration lists directories, searches names and reads text. It cannot write or delete files and does not follow symlinks. macOS permissions and protected-path restrictions apply. Other conversations under the connected Muse account can request access. Muse receives names, paths and sizes on demand. Under Auto All, approving automatic reads when connecting allows browsing, searches and reads within the selected scope for this connection. Otherwise, confirm each read and the first visit to any external directory. A read returns up to the first 32 KB of UTF-8 text. Disconnecting cannot retract data already sent.
+Describe the file change or command in a protocol chat, group, or the embedded web view. Web file writes and shell commands do not require **后台操作**. Muse should use the device commands `files.list`, `files.search`, `files.read`, `files.edit`, `files.write`, `system.run` and `system.run_shell`. `files.edit` replaces one unique match. `files.write` creates or overwrites a UTF-8 file, up to 8 MB per call. A read returns up to 32 KB; if `truncated` is true, continue with `next_offset`. `system.run` runs as the signed-in user, defaults to the account folder, and may run for up to 600 seconds.
+
+The folder menu can pause or resume the node for that account. A paused node stays offline until you resume it. Turning computer control off, using emergency stop, or signing out drops the live connection. Turning computer control back on restores nodes that were not paused.
+
+**Review the folders Muse can reach.** The node does not follow symlinks. macOS permissions and protected-path restrictions apply. Commands run with the current user account and are not elevated. Shutdown, disk erase and `rm -rf /` are blocked. Other conversations under the same Muse account can request access. Names, paths, text and command output are sent to Muse on demand. Disconnecting cannot retract data already sent. The standalone Muse website cannot use this Mac node.
 
 ## Changes from upstream
 
 - **macOS sign-in.** When WebKit returns an empty cookie store in lightweight mode, the app loads a blank local page for that account and retries. It keeps at most four such views.
-- **Muse file access.** Added a read-only Mac file integration with per-account workspaces. You can insert a directory listing into a draft and edit it before sending.
+- **Muse file access.** Added a writable Mac node with per-account workspaces. Computer control connects it automatically. Muse can edit files and run commands. You can insert a directory listing into a draft and edit it before sending.
 - **Privacy.** Disabled upstream automatic updates, promotions and usage telemetry. Removed diagnostic report submission. The app keeps the last 300 locally recorded connection events in memory.
 - **Desktop interface.** Revised the toolbar, menus, settings and dark theme. Replaced app, browser extension and website icons, including regenerated platform assets. Hark, Cue and Xiaodou are hidden by default.
 - **Build and tests.** Added WebKit and file-access regression tests and replaced proxy test data with examples. The optional Xiaodou SMS integration requires an authorized `XIAODOU_PASSPORT_APP_KEY` at runtime if enabled separately.
@@ -67,5 +64,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 
 - Upstream [ldjx7/multi-agent-account-manager](https://github.com/ldjx7/multi-agent-account-manager), [v0.10.0 · 1b93ba5](https://github.com/ldjx7/multi-agent-account-manager/commit/1b93ba5f7ccfaf2ddbdcc0418fa55d42761774b8). **Copyright 2026 ldjx7**.
 - Modified and independently published by **528066535** under the [Apache License 2.0](LICENSE). This README was rewritten for the customized version.
-- The WebKit sign-in fix was informed by [liusongying’s PR #133](https://github.com/ldjx7/multi-agent-account-manager/pull/133). The Mac file integration draws on [xusofty-cyber’s PR #127](https://github.com/ldjx7/multi-agent-account-manager/pull/127) and exposes only the three read-only operations described above.
+- The WebKit sign-in fix was informed by [liusongying’s PR #133](https://github.com/ldjx7/multi-agent-account-manager/pull/133). The Mac file integration draws on [xusofty-cyber’s PR #127](https://github.com/ldjx7/multi-agent-account-manager/pull/127) and adds list, search, read, edit and write.
 - Upstream acknowledges [qybaihe/botark](https://github.com/qybaihe/botark), [Resinat/Resin](https://github.com/Resinat/Resin) and the [LINUX DO](https://linux.do/) community. Third-party components, trademarks and services remain subject to their respective terms.

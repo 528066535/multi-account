@@ -313,25 +313,52 @@ pub async fn auth_check(
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
   }
-  let Ok(client) = build_protocol_http_client(proxy_url, 15) else {
-    return ProtocolOutcome::FallbackWebView("初始化 Muse 协议客户端失败".to_string());
-  };
-  let resp = match client
-    .post(format!("{MUSE_ORIGIN}/api/auth/check"))
-    .headers(muse_headers(cookie_header))
-    .json(&serde_json::json!({}))
-    .send_local("Muse")
-    .await
-  {
-    Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 鉴权请求失败: {e}")),
-  };
-  let status = resp.status().as_u16();
-  let body_text = resp.text().await.unwrap_or_default();
-  if status == 401 {
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
-  }
-  if status == 403 {
+  let mut last_fallback = "Muse 鉴权响应解析失败".to_string();
+  for attempt in 0..2 {
+    if attempt > 0 {
+      tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    let Ok(client) = build_protocol_http_client(proxy_url, 15) else {
+      return ProtocolOutcome::FallbackWebView("初始化 Muse 协议客户端失败".to_string());
+    };
+    let resp = match client
+      .post(format!("{MUSE_ORIGIN}/api/auth/check"))
+      .headers(muse_headers(cookie_header))
+      .json(&serde_json::json!({}))
+      .send_local("Muse")
+      .await
+    {
+      Ok(r) => r,
+      Err(e) => {
+        last_fallback = format!("Muse 鉴权请求失败: {e}");
+        continue;
+      }
+    };
+    let status = resp.status().as_u16();
+    let body_text = resp.text().await.unwrap_or_default();
+    if status == 401 {
+      return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    }
+    if status == 403 {
+      let trimmed = body_text.trim_start();
+      let low = trimmed.to_ascii_lowercase();
+      let looks_like_waf_html = trimmed.starts_with('<')
+        || low.contains("<!doctype html")
+        || low.contains("<html")
+        || low.contains("just a moment")
+        || low.contains("cloudflare")
+        || low.contains("attention required");
+      if looks_like_waf_html {
+        return ProtocolOutcome::FallbackWebView("Muse 鉴权被风控拦截(403)，请检查代理节点".to_string());
+      }
+      return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
+      if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+        return ProtocolOutcome::Ok(true);
+      }
+      return ProtocolOutcome::NeedsAuth("Muse 会话未登录".to_string());
+    }
     let trimmed = body_text.trim_start();
     let low = trimmed.to_ascii_lowercase();
     let looks_like_waf_html = trimmed.starts_with('<')
@@ -341,17 +368,11 @@ pub async fn auth_check(
       || low.contains("cloudflare")
       || low.contains("attention required");
     if looks_like_waf_html {
-      return ProtocolOutcome::FallbackWebView("Muse 鉴权被风控拦截(403)，请检查代理节点".to_string());
+      return ProtocolOutcome::FallbackWebView("Muse 鉴权被风控拦截，请检查代理节点".to_string());
     }
-    return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
+    last_fallback = "Muse 鉴权响应解析失败".to_string();
   }
-  if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
-    if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
-      return ProtocolOutcome::Ok(true);
-    }
-    return ProtocolOutcome::NeedsAuth("Muse 会话未登录".to_string());
-  }
-  ProtocolOutcome::FallbackWebView("Muse 鉴权响应解析失败".to_string())
+  ProtocolOutcome::FallbackWebView(last_fallback)
 }
 
 fn format_muse_reset_epoch(raw_ts: f64) -> Option<String> {
@@ -1215,6 +1236,7 @@ enum MuseStreamEvent {
 
 struct MuseNoiseConn {
   ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+  last_ws_input: Instant,
   transport: snow::StatelessTransportState,
   send_nonce: u64,
   recv_nonce: u64,
@@ -1379,6 +1401,9 @@ impl MuseNoiseConn {
         return Err(MuseReadErr::Timeout);
       }
       let next_msg = tokio::time::timeout(deadline - now, self.ws.next()).await;
+      if matches!(&next_msg, Ok(Some(Ok(Message::Binary(_) | Message::Ping(_) | Message::Pong(_))))) {
+        self.last_ws_input = Instant::now();
+      }
       let raw_ws = match next_msg {
         Ok(Some(Ok(Message::Binary(b)))) => b,
         Ok(Some(Ok(Message::Ping(payload)))) => {
@@ -3291,6 +3316,7 @@ async fn connect_muse_noise_with_refresh(
 
     return ProtocolOutcome::Ok(MuseNoiseConn {
       ws,
+      last_ws_input: Instant::now(),
       transport,
       send_nonce: 0,
       recv_nonce: 0,
@@ -3357,6 +3383,47 @@ fn is_muse_waiting_activity(code: &str) -> bool {
 
 fn is_muse_active_activity(code: &str) -> bool {
   !code.is_empty() && !is_muse_idle_activity(code)
+}
+
+fn muse_activity_explicitly_idle(code: &str) -> bool {
+  let trimmed = code.trim();
+  !trimmed.is_empty() && is_muse_idle_activity(trimmed)
+}
+
+fn muse_history_status_is_generating(status: &str) -> bool {
+  matches!(
+    status,
+    "streaming" | "pending" | "in_progress" | "running" | "generating" | "thinking" | "queued"
+  )
+}
+
+fn muse_history_entry_status(entry: &Value) -> String {
+  let payload = entry.get("payload").unwrap_or(entry);
+  payload
+    .get("status")
+    .or_else(|| entry.get("status"))
+    .and_then(|v| v.as_str())
+    .map(|s| s.trim().to_ascii_lowercase())
+    .unwrap_or_default()
+}
+
+fn muse_entries_still_generating(entries: &[&Value]) -> bool {
+  entries.iter().rev().any(|entry| {
+    if history_entry_role(entry) != "assistant" {
+      return false;
+    }
+    muse_history_status_is_generating(&muse_history_entry_status(entry))
+  })
+}
+
+fn muse_entries_have_completed_assistant(entries: &[&Value]) -> bool {
+  entries.iter().any(|entry| {
+    if history_entry_role(entry) != "assistant" {
+      return false;
+    }
+    let status = muse_history_entry_status(entry);
+    !status.is_empty() && !muse_history_status_is_generating(&status)
+  })
 }
 
 fn is_muse_terminal_tool_event(ev_low: &str) -> bool {
@@ -5393,7 +5460,8 @@ async fn merge_studio_history_into_stream_state(
       state.seen_message_ids.insert(mid.to_string());
     }
   }
-  let (hist_text, hist_cands) = collect_studio_candidates_and_text_from_entries(entries);
+  let history_has_entries = !entries.is_empty();
+  let (hist_text, hist_cands) = collect_studio_candidates_and_text_from_entries(entries.clone());
   let mut updated = false;
   if !hist_text.trim().is_empty() {
     for para in hist_text
@@ -5402,9 +5470,14 @@ async fn merge_studio_history_into_stream_state(
       .filter(|s| !s.is_empty())
     {
       if append_muse_bubble_text(state, None, para, progress_tx) {
-        state.saw_message_done = true;
         updated = true;
       }
+    }
+  }
+  if updated || history_has_entries {
+    apply_muse_history_turn_status(state, &entries);
+    if updated {
+      state.last_meaningful_event_at = Instant::now();
     }
   }
   let new_cands: Vec<MuseMediaCandidate> =
@@ -5538,55 +5611,51 @@ async fn try_recover_muse_reply_from_history(
         collect_muse_widgets_from_value(entry, &mut state.widgets);
       }
       let recovered = extract_muse_reply_text_from_entries(&entries);
-      let rec_trim = recovered.trim();
-      let cur_trim = state.reply_text.trim();
-      let has_completed_assistant = entries.iter().any(|ev| {
-        if history_entry_role(ev) != "assistant" {
-          return false;
-        }
-        let payload = ev.get("payload").unwrap_or(ev);
-        let status_low = payload
-          .get("status")
-          .or_else(|| ev.get("status"))
-          .and_then(|v| v.as_str())
-          .map(|s| s.trim().to_ascii_lowercase())
-          .unwrap_or_default();
-        !status_low.is_empty()
-          && !matches!(
-            status_low.as_str(),
-            "streaming" | "pending" | "in_progress" | "running" | "generating"
-          )
-      });
+      let rec_trim = recovered.trim().to_string();
+      let cur_trim = state.reply_text.trim().to_string();
+      let still_generating = muse_entries_still_generating(&entries);
+      let has_completed_assistant = muse_entries_have_completed_assistant(&entries);
+      apply_muse_history_turn_status(state, &entries);
       if !rec_trim.is_empty()
         && (cur_trim.is_empty()
           || (rec_trim.chars().count() > cur_trim.chars().count()
-            && (rec_trim.contains(cur_trim) || !state.saw_message_done)))
+            && (rec_trim.contains(&cur_trim) || !state.saw_message_done || still_generating)))
       {
         state.reply_text = recovered;
-        state.saw_message_done = true;
         state.last_meaningful_event_at = Instant::now();
         recovered_any = true;
         eprintln!(
-          "[muse-stream] recovered reply from /chat/history len={}",
-          state.reply_text.len()
+          "[muse-stream] recovered reply from /chat/history len={} generating={}",
+          state.reply_text.len(),
+          still_generating
         );
-      } else if !state.saw_message_done
-        && !cur_trim.is_empty()
+      } else if !cur_trim.is_empty()
         && rec_trim == cur_trim
         && has_completed_assistant
       {
         state.saw_message_done = true;
+        state.history_confirmed_done = true;
+        state.history_still_generating = false;
         state.last_meaningful_event_at = Instant::now();
         recovered_any = true;
         eprintln!(
           "[muse-stream] confirmed completion from /chat/history len={}",
           state.reply_text.len()
         );
+      } else if still_generating {
+        recovered_any = true;
+        eprintln!(
+          "[muse-stream] history still generating len={}",
+          state.reply_text.len()
+        );
       }
       let before_widget_len = state.reply_text.len();
       refresh_muse_reply_widgets(state, &None);
       if state.reply_text.len() > before_widget_len {
-        state.saw_message_done = true;
+        if has_completed_assistant && !still_generating {
+          state.saw_message_done = true;
+          state.history_confirmed_done = true;
+        }
         state.last_meaningful_event_at = Instant::now();
         recovered_any = true;
       }
@@ -5766,6 +5835,8 @@ struct MuseStreamState {
   cur_msg_has_text: bool,
   need_paragraph_sep: bool,
   saw_message_done: bool,
+  history_still_generating: bool,
+  history_confirmed_done: bool,
   last_activity_code: String,
   chat_stream_ended: bool,
   last_meaningful_event_at: Instant,
@@ -6035,6 +6106,58 @@ fn muse_awaiting_expected_media(state: &MuseStreamState) -> bool {
 
 fn muse_can_arm_settle(state: &MuseStreamState) -> bool {
   muse_state_has_output(state) && !muse_awaiting_expected_media(state)
+}
+
+fn muse_turn_ready_to_finish(state: &MuseStreamState) -> bool {
+  muse_can_arm_settle(state)
+    && state.saw_message_done
+    && !state.history_still_generating
+    && state.active_subagent_count == 0
+    && !is_muse_waiting_activity(&state.last_activity_code)
+}
+
+fn muse_turn_completion_signaled(state: &MuseStreamState) -> bool {
+  state.chat_stream_ended
+    || muse_activity_explicitly_idle(&state.last_activity_code)
+    || state.history_confirmed_done
+}
+
+fn muse_should_keep_waiting_for_turn(state: &MuseStreamState) -> bool {
+  state.history_still_generating
+    || is_muse_waiting_activity(&state.last_activity_code)
+    || state.active_subagent_count > 0
+    || (muse_state_has_output(state) && !muse_turn_completion_signaled(state))
+}
+
+fn muse_arm_settle_if_ready(state: &mut MuseStreamState, wait_ms: u64) {
+  if muse_turn_ready_to_finish(state) && muse_turn_completion_signaled(state) {
+    state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(wait_ms));
+  } else {
+    state.settle_deadline = None;
+  }
+}
+
+fn apply_muse_history_turn_status(state: &mut MuseStreamState, entries: &[&Value]) {
+  if muse_entries_still_generating(entries) {
+    state.history_still_generating = true;
+    state.history_confirmed_done = false;
+    state.saw_message_done = false;
+    state.settle_deadline = None;
+    if !is_muse_waiting_activity(&state.last_activity_code) {
+      state.last_activity_code = "generating".to_string();
+    }
+    return;
+  }
+  state.history_still_generating = false;
+  if muse_entries_have_completed_assistant(entries) {
+    state.history_confirmed_done = true;
+    state.saw_message_done = true;
+    if state.last_activity_code == "generating" {
+      state.last_activity_code = "completed".to_string();
+    }
+  } else if state.last_activity_code == "generating" {
+    state.last_activity_code.clear();
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -6409,6 +6532,7 @@ fn muse_turn_still_working(payload: &Value, state: &MuseStreamState) -> bool {
   muse_message_done_has_pending_work(payload)
     || state.active_subagent_count > 0
     || is_muse_waiting_activity(&state.last_activity_code)
+    || state.history_still_generating
 }
 
 pub struct MuseInlineAutoApprove<'a> {
@@ -6891,11 +7015,7 @@ async fn process_muse_event_line(
         if state.saw_message_done
           && (!state.reply_text.trim().is_empty() || !state.media.is_empty())
         {
-          if muse_can_arm_settle(state) {
-            state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(2500));
-          } else {
-            state.settle_deadline = None;
-          }
+          muse_arm_settle_if_ready(state, 2500);
         }
       }
       None
@@ -7152,19 +7272,15 @@ async fn process_muse_event_line(
         }
       }
 
-      if muse_can_arm_settle(state) {
-        if muse_turn_still_working(payload, state) {
-          state.settle_deadline = None;
-        } else {
-          let wait_ms = if is_muse_idle_activity(&state.last_activity_code) || state.chat_stream_ended {
-            2500
-          } else {
-            4500
-          };
-          state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(wait_ms));
-        }
-      } else {
+      if muse_turn_still_working(payload, state) {
         state.settle_deadline = None;
+      } else {
+        let wait_ms = if muse_activity_explicitly_idle(&state.last_activity_code) || state.chat_stream_ended {
+          2500
+        } else {
+          4500
+        };
+        muse_arm_settle_if_ready(state, wait_ms);
       }
       eprintln!(
         "[muse-stream] delta.message_done bubbles={} active_sub={} act={} chat_ended={} settle={}",
@@ -7251,19 +7367,15 @@ async fn process_muse_event_line(
           return Some(res);
         }
       }
-      if muse_can_arm_settle(state) {
-        if muse_turn_still_working(payload, state) {
-          state.settle_deadline = None;
-        } else {
-          let wait_ms = if is_muse_idle_activity(&state.last_activity_code) || state.chat_stream_ended {
-            2500
-          } else {
-            4500
-          };
-          state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(wait_ms));
-        }
-      } else {
+      if muse_turn_still_working(payload, state) {
         state.settle_deadline = None;
+      } else {
+        let wait_ms = if muse_activity_explicitly_idle(&state.last_activity_code) || state.chat_stream_ended {
+          2500
+        } else {
+          4500
+        };
+        muse_arm_settle_if_ready(state, wait_ms);
       }
       eprintln!(
         "[muse-stream] message.assistant bubbles={} active_sub={} act={} chat_ended={} settle={}",
@@ -7441,13 +7553,8 @@ async fn drain_muse_queued_sub_lines(
     }
     if chat_stream_id.is_some_and(|sid| conn.ended_stream_ids.contains(&sid)) {
       state.chat_stream_ended = true;
-      if state.saw_message_done
-        && state.active_subagent_count == 0
-        && !is_muse_waiting_activity(&state.last_activity_code)
-        && state.settle_deadline.is_none()
-        && muse_can_arm_settle(state)
-      {
-        state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(2500));
+      if state.settle_deadline.is_none() {
+        muse_arm_settle_if_ready(state, 2500);
       }
     }
     None
@@ -7629,6 +7736,8 @@ async fn stream_muse_reply_core_ext(
     cur_msg_has_text: false,
     need_paragraph_sep: false,
     saw_message_done: false,
+    history_still_generating: false,
+    history_confirmed_done: false,
     last_activity_code: String::new(),
     chat_stream_ended: false,
     last_meaningful_event_at: Instant::now(),
@@ -7721,16 +7830,9 @@ async fn stream_muse_reply_core_ext(
           return (res, state.captured_candidates);
         }
         if muse_can_arm_settle(&state) {
-          let cur_trim = state.reply_text.trim();
-          let looks_truncated = cur_trim.chars().count() < 40
-            || !matches!(
-              cur_trim.chars().last(),
-              Some('。' | '！' | '？' | '.' | '!' | '?' | '`' | ')' | '）' | ']' | '】' | '"' | '”')
-            );
-          if looks_truncated
-            && (!state.sent_node_id.trim().is_empty()
-              || state.baseline_history_seq.is_some()
-              || !state.seen_message_ids.is_empty())
+          if !state.sent_node_id.trim().is_empty()
+            || state.baseline_history_seq.is_some()
+            || !state.seen_message_ids.is_empty()
           {
             let recovered =
               try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;
@@ -7739,6 +7841,11 @@ async fn stream_muse_reply_core_ext(
                 let _ = tx.send(state.reply_text.clone());
               }
             }
+          }
+          if muse_should_keep_waiting_for_turn(&state) || !muse_turn_ready_to_finish(&state) {
+            state.settle_deadline = None;
+            idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(90)).min(hard_deadline);
+            continue;
           }
           finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
           eprintln!(
@@ -7775,14 +7882,19 @@ async fn stream_muse_reply_core_ext(
         && state.active_subagent_count == 0
         && !is_muse_waiting_activity(&state.last_activity_code)
       {
-        state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(1500));
+        muse_arm_settle_if_ready(&mut state, 1500);
       }
     }
 
     if (!state.sent_node_id.trim().is_empty()
       || state.baseline_history_seq.is_some()
       || !state.seen_message_ids.is_empty())
-      && (!muse_state_has_output(&state) || !state.saw_message_done || fatal_reconnects > 0)
+      && (!muse_state_has_output(&state)
+        || !state.saw_message_done
+        || fatal_reconnects > 0
+        || state.history_still_generating
+        || !state.chat_stream_ended
+        || !state.history_confirmed_done)
       && started_at.elapsed() >= Duration::from_secs(12)
       && state.last_meaningful_event_at.elapsed() >= Duration::from_secs(8)
       && last_reply_hist_poll_at.elapsed()
@@ -7797,12 +7909,9 @@ async fn stream_muse_reply_core_ext(
             state.last_emit_len = state.reply_text.len();
           }
         }
-        idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(45)).min(hard_deadline);
-        if state.active_subagent_count == 0
-          && !is_muse_waiting_activity(&state.last_activity_code)
-          && state.settle_deadline.is_none()
-        {
-          state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(2500));
+        idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(if state.history_still_generating { 90 } else { 45 })).min(hard_deadline);
+        if state.settle_deadline.is_none() {
+          muse_arm_settle_if_ready(&mut state, 2500);
         }
       }
     }
@@ -7901,7 +8010,8 @@ async fn stream_muse_reply_core_ext(
         if awaiting_expected && !expected_fallback_ready {
           idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(45)).min(hard_deadline);
         } else if quiet_elapsed < Duration::from_secs(300)
-          && (is_muse_waiting_activity(&state.last_activity_code)
+          && (muse_should_keep_waiting_for_turn(&state)
+            || is_muse_waiting_activity(&state.last_activity_code)
             || is_muse_active_activity(&state.last_activity_code)
             || state.active_subagent_count > 0
             || state
@@ -7986,13 +8096,16 @@ async fn stream_muse_reply_core_ext(
           );
         }
         let quiet_ready = if awaiting_expected {
-          expected_fallback_ready
+          expected_fallback_ready && muse_turn_ready_to_finish(&state)
         } else {
-          state.saw_message_done
-            && muse_state_has_output(&state)
-            && ((no_active_wait && quiet_elapsed >= Duration::from_secs(8))
-              || (state.root_completed_bubbles >= 2 && quiet_elapsed >= Duration::from_secs(12))
-              || quiet_elapsed >= Duration::from_secs(60))
+          muse_turn_ready_to_finish(&state)
+            && ((muse_turn_completion_signaled(&state)
+              && no_active_wait
+              && quiet_elapsed >= Duration::from_secs(8))
+              || (state.root_completed_bubbles >= 2
+                && muse_turn_completion_signaled(&state)
+                && quiet_elapsed >= Duration::from_secs(12))
+              || (quiet_elapsed >= Duration::from_secs(90) && !state.history_still_generating))
         };
         if quiet_ready {
           if let Some(approval) = fetch_matching_pending_approval(
@@ -8074,14 +8187,22 @@ async fn stream_muse_reply_core_ext(
               continue;
             }
             if muse_can_arm_settle(&state) {
-              if state.media.is_empty()
-                && (awaiting_expected
-                  || muse_text_mentions_media_kind(&state.reply_text).is_some()
-                  || muse_text_mentions_media_kind(&state.prompt_hint).is_some())
+              if !state.sent_node_id.trim().is_empty()
+                || state.baseline_history_seq.is_some()
+                || !state.seen_message_ids.is_empty()
+                || (state.media.is_empty()
+                  && (awaiting_expected
+                    || muse_text_mentions_media_kind(&state.reply_text).is_some()
+                    || muse_text_mentions_media_kind(&state.prompt_hint).is_some()))
               {
                 let _ =
                   try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state)
                     .await;
+              }
+              if muse_should_keep_waiting_for_turn(&state) || !muse_turn_ready_to_finish(&state) {
+                state.settle_deadline = None;
+                idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(90)).min(hard_deadline);
+                continue;
               }
               finalize_muse_reply_media(conn, proxy_url, cookie_header, &mut state).await;
               eprintln!(
@@ -8184,8 +8305,7 @@ async fn stream_muse_reply_core_ext(
             }
             last_reply_hist_poll_at = Instant::now();
             if muse_state_has_output(&state) && state.saw_message_done {
-              state.settle_deadline =
-                Some(tokio::time::Instant::now() + Duration::from_millis(800));
+              muse_arm_settle_if_ready(&mut state, 800);
             }
             idle_deadline =
               (tokio::time::Instant::now() + Duration::from_secs(45)).min(hard_deadline);
@@ -8234,18 +8354,13 @@ async fn stream_muse_reply_core_ext(
         }
         if chat_stream_id == Some(stream_id) && end_body {
           state.chat_stream_ended = true;
-          if state.saw_message_done
-            && state.active_subagent_count == 0
-            && !is_muse_waiting_activity(&state.last_activity_code)
-            && state.settle_deadline.is_none()
-            && muse_can_arm_settle(&state)
-          {
+          if state.settle_deadline.is_none() {
             let settle_ms = if state.media.is_empty() && state.reply_text.trim().chars().count() <= 100 {
               5000
             } else {
               2500
             };
-            state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(settle_ms));
+            muse_arm_settle_if_ready(&mut state, settle_ms);
           }
         }
         conn.push_stream_bytes(stream_id, &body, end_body);
@@ -8287,18 +8402,13 @@ async fn stream_muse_reply_core_ext(
         }
         if chat_stream_id == Some(stream_id) && end_body {
           state.chat_stream_ended = true;
-          if state.saw_message_done
-            && state.active_subagent_count == 0
-            && !is_muse_waiting_activity(&state.last_activity_code)
-            && state.settle_deadline.is_none()
-            && muse_can_arm_settle(&state)
-          {
+          if state.settle_deadline.is_none() {
             let settle_ms = if state.media.is_empty() && state.reply_text.trim().chars().count() <= 100 {
               5000
             } else {
               2500
             };
-            state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(settle_ms));
+            muse_arm_settle_if_ready(&mut state, settle_ms);
           }
         }
         conn.push_stream_bytes(stream_id, &data, end_body);
@@ -8321,18 +8431,13 @@ async fn stream_muse_reply_core_ext(
               state.captured_candidates,
             );
           }
-          if state.saw_message_done
-            && state.active_subagent_count == 0
-            && !is_muse_waiting_activity(&state.last_activity_code)
-            && state.settle_deadline.is_none()
-            && muse_can_arm_settle(&state)
-          {
+          if state.settle_deadline.is_none() {
             let settle_ms = if state.media.is_empty() && state.reply_text.trim().chars().count() <= 100 {
               5000
             } else {
               2500
             };
-            state.settle_deadline = Some(tokio::time::Instant::now() + Duration::from_millis(settle_ms));
+            muse_arm_settle_if_ready(&mut state, settle_ms);
           }
         }
       }
@@ -8490,6 +8595,19 @@ async fn stream_muse_reply_core_ext(
   {
     tokio::time::sleep(Duration::from_millis(2500)).await;
     try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;
+  }
+
+  if tokio::time::Instant::now() < hard_deadline && muse_should_keep_waiting_for_turn(&state) {
+    if !state.sent_node_id.trim().is_empty()
+      || state.baseline_history_seq.is_some()
+      || !state.seen_message_ids.is_empty()
+    {
+      let _ = try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;
+    }
+    if muse_should_keep_waiting_for_turn(&state) {
+      idle_deadline = (tokio::time::Instant::now() + Duration::from_secs(90)).min(hard_deadline);
+      continue 'stream_wait;
+    }
   }
 
   break 'stream_wait;
@@ -9713,6 +9831,8 @@ pub async fn fetch_latest_muse_history_reply(
     cur_msg_has_text: false,
     need_paragraph_sep: false,
     saw_message_done: true,
+    history_still_generating: false,
+    history_confirmed_done: true,
     last_activity_code: String::new(),
     chat_stream_ended: true,
     last_meaningful_event_at: now,
@@ -9984,6 +10104,8 @@ pub async fn sync_session_reply_or_approval(
     cur_msg_has_text: false,
     need_paragraph_sep: false,
     saw_message_done: true,
+    history_still_generating: false,
+    history_confirmed_done: true,
     last_activity_code: String::new(),
     chat_stream_ended: true,
     last_meaningful_event_at: Instant::now(),
@@ -10195,6 +10317,8 @@ pub(crate) async fn run_muse_session_followup_watcher(
       cur_msg_has_text: false,
       need_paragraph_sep: false,
       saw_message_done: true,
+      history_still_generating: false,
+      history_confirmed_done: true,
       last_activity_code: String::new(),
       chat_stream_ended: true,
       last_meaningful_event_at: Instant::now(),
@@ -12242,6 +12366,8 @@ mod tests {
       cur_msg_has_text: false,
       need_paragraph_sep: false,
       saw_message_done: true,
+      history_still_generating: false,
+      history_confirmed_done: false,
       last_activity_code: "waiting_for_subagents".to_string(),
       chat_stream_ended: false,
       last_meaningful_event_at: Instant::now(),
@@ -12346,6 +12472,8 @@ mod tests {
       cur_msg_has_text: false,
       need_paragraph_sep: true,
       saw_message_done: true,
+      history_still_generating: false,
+      history_confirmed_done: false,
       last_activity_code: "waiting_for_subagents".to_string(),
       chat_stream_ended: false,
       last_meaningful_event_at: Instant::now(),
@@ -12802,6 +12930,8 @@ mod tests {
       cur_msg_has_text: false,
       need_paragraph_sep: false,
       saw_message_done: true,
+      history_still_generating: false,
+      history_confirmed_done: true,
       last_activity_code: String::new(),
       chat_stream_ended: true,
       last_meaningful_event_at: Instant::now(),
@@ -12995,6 +13125,49 @@ mod tests {
     }
     assert!(!is_muse_waiting_activity("idle"));
     assert!(!is_muse_waiting_activity("completed"));
+    assert!(!muse_activity_explicitly_idle(""));
+    assert!(muse_activity_explicitly_idle("idle"));
+  }
+
+  #[test]
+  fn muse_history_generating_status_keeps_turn_open() {
+    let generating = serde_json::json!({
+      "role": "assistant",
+      "status": "streaming",
+      "display_text": "先说一半"
+    });
+    let completed = serde_json::json!({
+      "role": "assistant",
+      "status": "completed",
+      "display_text": "完整回复。"
+    });
+    let unknown = serde_json::json!({
+      "role": "assistant",
+      "display_text": "没有状态字段"
+    });
+    assert!(muse_entries_still_generating(&[&generating]));
+    assert!(!muse_entries_have_completed_assistant(&[&generating]));
+    assert!(!muse_entries_still_generating(&[&completed]));
+    assert!(muse_entries_have_completed_assistant(&[&completed]));
+    assert!(!muse_entries_still_generating(&[&unknown]));
+    assert!(!muse_entries_have_completed_assistant(&[&unknown]));
+
+    let mut state = dummy_stream_state("先说一半", "");
+    state.chat_stream_ended = false;
+    state.history_confirmed_done = false;
+    apply_muse_history_turn_status(&mut state, &[&generating]);
+    assert!(state.history_still_generating);
+    assert!(!state.saw_message_done);
+    assert!(muse_should_keep_waiting_for_turn(&state));
+    assert!(!muse_turn_ready_to_finish(&state));
+
+    apply_muse_history_turn_status(&mut state, &[&completed]);
+    state.reply_text = "完整回复。".to_string();
+    state.chat_stream_ended = true;
+    assert!(state.history_confirmed_done);
+    assert!(state.saw_message_done);
+    assert!(muse_turn_ready_to_finish(&state));
+    assert!(!muse_should_keep_waiting_for_turn(&state));
   }
 
   #[test]

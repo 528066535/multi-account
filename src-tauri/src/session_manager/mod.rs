@@ -856,6 +856,33 @@ fn is_dangerous_protocol_approval(approval: &DirectApprovalRequest) -> bool {
     .any(|t| contains_ascii_word_phrase(&lower, t))
 }
 
+pub(super) fn looks_like_proxy_or_waf_error(err: &str) -> bool {
+  let low = err.to_ascii_lowercase();
+  low.contains("proxy")
+    || err.contains("代理")
+    || low.contains("vpn")
+    || err.contains("风控")
+    || low.contains("waf")
+    || low.contains("cloudflare")
+    || err.contains("更换代理")
+}
+
+pub(super) fn account_status_error_message(err: &str) -> String {
+  if looks_like_proxy_or_waf_error(err) {
+    format!("proxy:{err}")
+  } else {
+    err.to_string()
+  }
+}
+
+pub(super) fn refresh_status_error_outcome(err: &str) -> &'static str {
+  if looks_like_proxy_or_waf_error(err) {
+    "proxy_error"
+  } else {
+    "status_error"
+  }
+}
+
 pub(super) fn is_negative_approval_decision(raw: &str) -> bool {
   let clean = raw.trim();
   if clean.is_empty() {
@@ -3592,6 +3619,10 @@ impl SessionManager {
     self.start_webview_auto_approve_watcher(app.clone());
     crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;
+    #[cfg(target_os = "macos")]
+    if let Err(reason) = crate::protocol_muse::mac_files::ensure_connections(app, self).await {
+      self.inner.lock().await.notice = Some(reason);
+    }
     {
       let webdav_cfg = {
         let locked = self.inner.lock().await;
@@ -4936,7 +4967,7 @@ impl SessionManager {
         }
         crate::protocol_gemini::GeminiRotateOutcome::TransientError(err) => {
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
           self.emit_snapshot(app, &snap);
@@ -4960,7 +4991,13 @@ impl SessionManager {
           let should_clear = locked
             .account_page_errors
             .get(&key)
-            .is_some_and(|e| e.starts_with("proxy:"));
+            .is_some_and(|e| {
+              e.starts_with("proxy:")
+                || e.contains("鉴权")
+                || e.contains("请求失败")
+                || e.contains("解析失败")
+                || e.contains("网络")
+            });
           if should_clear {
             locked.account_page_errors.remove(&key);
             let snap = Self::snapshot_from_locked(&locked);
@@ -4973,7 +5010,13 @@ impl SessionManager {
           let should_clear = locked
             .account_page_errors
             .get(&key)
-            .is_some_and(|e| e.starts_with("proxy:"));
+            .is_some_and(|e| {
+              e.starts_with("proxy:")
+                || e.contains("鉴权")
+                || e.contains("请求失败")
+                || e.contains("解析失败")
+                || e.contains("网络")
+            });
           if should_clear {
             locked.account_page_errors.remove(&key);
             let snap = Self::snapshot_from_locked(&locked);

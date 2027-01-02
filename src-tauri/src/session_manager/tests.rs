@@ -1243,14 +1243,14 @@
       &mut locked,
       k1.clone(),
       vid,
-      "页面出错，请检查代理或清理重登",
+      "页面出错，请刷新或清理重登",
     )
     .expect("should emit snapshot on page error");
     assert_eq!(snap_err.account_errors.len(), 1);
     assert_eq!(snap_err.account_errors[0].uuid, k1.uuid);
     assert_eq!(
       snap_err.account_errors[0].message,
-      "页面出错，请检查代理或清理重登"
+      "页面出错，请刷新或清理重登"
     );
 
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
@@ -3424,4 +3424,24 @@
     assert_eq!(ids, vec!["m-133", "m-2"]);
 
     let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn status_refresh_errors_are_not_all_labeled_as_proxy() {
+    assert!(!looks_like_proxy_or_waf_error("Muse 鉴权响应解析失败"));
+    assert!(!looks_like_proxy_or_waf_error("Muse 鉴权请求失败: error sending request"));
+    assert_eq!(
+      account_status_error_message("Muse 鉴权响应解析失败"),
+      "Muse 鉴权响应解析失败"
+    );
+    assert_eq!(refresh_status_error_outcome("Muse 鉴权响应解析失败"), "status_error");
+    assert!(looks_like_proxy_or_waf_error("Muse 鉴权被风控拦截(403)，请检查代理节点"));
+    assert_eq!(
+      account_status_error_message("Muse 鉴权被风控拦截(403)，请检查代理节点"),
+      "proxy:Muse 鉴权被风控拦截(403)，请检查代理节点"
+    );
+    assert_eq!(
+      refresh_status_error_outcome("代理或网络访问异常 (HTTP 502)，请检查代理节点"),
+      "proxy_error"
+    );
   }

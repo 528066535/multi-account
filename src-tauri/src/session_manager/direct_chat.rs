@@ -544,12 +544,36 @@ impl SessionManager {
   #[cfg(target_os = "macos")]
   pub(crate) async fn muse_file_account(&self, key: &AccountKey) -> Result<AccountRecord, String> {
     let locked = self.inner.lock().await;
+    let account = locked.store.accounts.iter().find(|a| a.provider_id.is_muse()
+      && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated)
+      .ok_or("请先登录 Muse")?;
+    Ok(account.clone())
+  }
+
+  #[cfg(target_os = "macos")]
+  pub(crate) async fn muse_local_accounts(&self) -> Vec<AccountRecord> {
+    let locked = self.inner.lock().await;
+    if !locked.store.settings.computer_use.enabled {
+      return Vec::new();
+    }
+    locked
+      .store
+      .accounts
+      .iter()
+      .filter(|a| a.provider_id.is_muse() && a.auth_state == AuthState::Authenticated)
+      .cloned()
+      .collect()
+  }
+
+  #[cfg(target_os = "macos")]
+  pub(crate) async fn muse_workspace_account(&self, key: &AccountKey) -> Result<AccountRecord, String> {
+    let locked = self.inner.lock().await;
     if !locked.store.settings.computer_use.enabled {
       return Err("请先在设置 → 电脑控制中开启本机控制".into());
     }
     let account = locked.store.accounts.iter().find(|a| a.provider_id.is_muse()
-      && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated && a.lightweight_chat)
-      .ok_or("请先登录 Muse 并切换到协议模式")?;
+      && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated)
+      .ok_or("请先登录 Muse")?;
     Ok(account.clone())
   }
 
@@ -1304,11 +1328,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&err),
             &err,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           if emit_notice {
             locked.notice = Some(err);
           }
@@ -1376,11 +1400,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&err),
             &err,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           if emit_notice {
             locked.notice = Some(err);
           }
@@ -1438,11 +1462,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&err),
             &err,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           if emit_notice {
             locked.notice = Some(err);
           }
@@ -1600,11 +1624,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&msg),
             &msg,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{msg}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&msg));
           if emit_notice {
             locked.notice = Some(msg);
           }
@@ -1668,11 +1692,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&err),
             &err,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           if emit_notice {
             locked.notice = Some(err);
           }
@@ -1744,11 +1768,11 @@ impl SessionManager {
             key.provider_id.as_str(),
             &key.uuid,
             "refresh_status",
-            "proxy_error",
+            refresh_status_error_outcome(&err),
             &err,
           );
           let mut locked = self.inner.lock().await;
-          locked.account_page_errors.insert(key, format!("proxy:{err}"));
+          locked.account_page_errors.insert(key, account_status_error_message(&err));
           if emit_notice {
             locked.notice = Some(err);
           }
@@ -1933,6 +1957,10 @@ impl SessionManager {
       let snap = Self::snapshot_from_locked(&locked);
       (is_active, is_authed, snap)
     };
+    #[cfg(target_os = "macos")]
+    if provider_id.is_muse() {
+      let _ = crate::protocol_muse::mac_files::ensure_account(app, self, &key).await;
+    }
     if provider_id.is_dot() && !enabled {
       self.cancel_pending_dot_oauth_for_uuid(&uuid);
     }

@@ -5710,6 +5710,10 @@ impl SessionManager {
       .as_ref()
       .is_some_and(|s| s.account_key == *key);
 
+    #[cfg(target_os = "macos")]
+    if key.provider_id.is_muse() {
+      let _ = crate::protocol_muse::mac_files::disconnect(&locked.app_data_dir, &key.uuid);
+    }
     let target = locked
       .store
       .accounts
@@ -5717,10 +5721,6 @@ impl SessionManager {
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
 
     let was_authenticated = target.auth_state == AuthState::Authenticated;
-    #[cfg(target_os = "macos")]
-    if key.provider_id.is_muse() {
-      crate::protocol_muse::mac_files::stop(&key.uuid);
-    }
     let alias = target.alias.clone();
     let revert_placeholder = target.auto_alias && target.alias == "已登录账号";
     let store_changed = revert_placeholder

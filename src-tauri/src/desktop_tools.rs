@@ -77,22 +77,14 @@ pub fn reset_emergency_stop() {
 pub fn trigger_emergency_stop() {
   #[cfg(desktop)]
   crate::session_manager::codex_brain::stop_all();
+  #[cfg(target_os = "macos")]
+  crate::protocol_muse::mac_files::stop_all();
   cancel_legacy_actions();
 }
 
 pub fn cancel_legacy_actions() {
   DESKTOP_STOP_FLAG.store(true, Ordering::SeqCst);
-  #[cfg(target_os = "macos")]
-  crate::protocol_muse::mac_files::stop_all();
   cancel_all_pending_desktop_approvals();
-}
-
-pub fn has_muse_folder(_key: &crate::storage::AccountKey) -> bool {
-  #[cfg(target_os = "macos")]
-  if _key.provider_id.is_muse() {
-    return crate::protocol_muse::mac_files::active(&_key.uuid);
-  }
-  false
 }
 
 pub fn is_emergency_stopped() -> bool {
@@ -546,7 +538,7 @@ pub fn build_webview_desktop_bridge_js(
         var tool = String(items[i].tool || items[i].name || '').trim().toLowerCase();
         var args = items[i].args || items[i].arguments || {{}};
         if (READ_ONLY_TOOLS.has(tool)) continue;
-        if (tool === 'desktop_file' && String(args.action || 'read').toLowerCase() !== 'write') continue;
+        if (tool === 'desktop_file' && ['read','list','search'].includes(String(args.action || 'read').toLowerCase())) continue;
         if (tool === 'desktop_clipboard' && String(args.action || 'read').toLowerCase() === 'read') continue;
         return false;
       }}
@@ -634,9 +626,12 @@ pub fn build_webview_desktop_bridge_js(
       span.textContent = (isDesktop ? '💻 正在本机执行：' : '💻 正在远程电脑执行：') + formatBatchSummary(info.items) + ' …';
       card.appendChild(span);
       pendingRequests.set(reqId, {{ el: el, card: card, info: info, fp: fp, href: location.href }});
-      var scopedWindow = museWindows && windowTask && !isManual && windowTask.href === location.href
-        && Date.now() < windowTask.until && info.items.length === 1
-        && (info.items[0].tool || info.items[0].name) === 'desktop_window';
+      var command = info.items[0].tool || info.items[0].name;
+      var scopedWindow = museWindows && info.items.length === 1
+        && (command === 'desktop_file' || command === 'desktop_shell' || (
+          command === 'desktop_window' && windowTask && !isManual
+          && windowTask.href === location.href && Date.now() < windowTask.until
+        ));
       if (!postToNative(reqId, info.rawJson, approved, scopedWindow)) {{
         pendingRequests.delete(reqId);
         inFlightJson.delete(info.rawJson);
@@ -657,7 +652,8 @@ pub fn build_webview_desktop_bridge_js(
       btnOk.type = 'button';
       btnOk.textContent = isBaseline ? '在电脑上执行' : '允许执行';
       btnOk.style.cssText = 'padding:5px 10px;border:none;border-radius:7px;background:#2563eb;color:#fff;font-size:12px;font-weight:600;cursor:pointer;';
-      btnOk.onclick = function() {{
+      btnOk.onclick = function(e) {{
+        if (!e.isTrusted) return;
         triggerExecute(el, info, true, true);
       }};
       var btnCancel = document.createElement('button');
@@ -704,7 +700,8 @@ pub fn build_webview_desktop_bridge_js(
           return;
         }}
         processedEls.add(el);
-        if (isDesktop || isReadOnlyBatch(latest.items)) {{
+        if (isDesktop || isReadOnlyBatch(latest.items)
+            || (museWindows && latest.items.every(function(it) {{ return ['desktop_file','desktop_shell'].includes(it.tool || it.name); }}))) {{
           triggerExecute(el, latest, isDesktop ? true : false, false);
         }} else {{
           renderManualOrApproval(el, latest, false);
@@ -828,7 +825,7 @@ pub fn build_webview_desktop_bridge_js(
       var ok = !!(res && res.ok);
       var hostName = (res && res.hostName) ? String(res.hostName) : (isDesktop ? '本机' : '远程电脑');
       if (entry && entry.card) {{
-        var isWindow = entry.info.items.some(function(item) {{ return (item.tool || item.name) === 'desktop_window'; }});
+        var isWindow = museWindows && entry.info.items.some(function(item) {{ return ['desktop_window','desktop_file'].includes(item.tool || item.name); }});
         if (isWindow && (entry.href !== location.href || !entry.card.isConnected)) return;
         var card = entry.card;
         card.innerHTML = '';
@@ -1248,7 +1245,7 @@ pub fn desktop_tool_schemas() -> Vec<Value> {
           "properties": {
             "command": { "type": "string", "description": "Shell command to execute." },
             "workdir": { "type": "string", "description": "Optional working directory." },
-            "timeout_secs": { "type": "integer", "description": "Timeout in seconds (1-120, default 30)." }
+            "timeout_secs": { "type": "integer", "description": "Timeout in seconds (1-600, default 30)." }
           },
           "required": ["command"]
         }
@@ -1367,10 +1364,9 @@ pub fn classify_tool_risk(name: &str, args: &Value) -> DesktopToolRisk {
       }
     }
     "desktop_file" => {
-      if args.get("action").and_then(|v| v.as_str()) == Some("write") {
-        DesktopToolRisk::HighRisk
-      } else {
-        DesktopToolRisk::ReadOnly
+      match args.get("action").and_then(|v| v.as_str()) {
+        None | Some("list" | "read" | "search") => DesktopToolRisk::ReadOnly,
+        _ => DesktopToolRisk::HighRisk,
       }
     }
     "desktop_shell" => DesktopToolRisk::HighRisk,
@@ -2745,7 +2741,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
       .get("timeout_secs")
       .and_then(|v| v.as_u64())
       .unwrap_or(30)
-      .clamp(1, 120);
+      .clamp(1, 600);
     let workdir = args
       .get("workdir")
       .and_then(|v| v.as_str())
@@ -2779,14 +2775,14 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     let stdout_thread = std::thread::spawn(move || {
       let mut buf = Vec::new();
       if let Some(r) = stdout_pipe {
-        let _ = r.take(512 * 1024).read_to_end(&mut buf);
+        let _ = r.take(1024 * 1024).read_to_end(&mut buf);
       }
       buf
     });
     let stderr_thread = std::thread::spawn(move || {
       let mut buf = Vec::new();
       if let Some(r) = stderr_pipe {
-        let _ = r.take(512 * 1024).read_to_end(&mut buf);
+        let _ = r.take(1024 * 1024).read_to_end(&mut buf);
       }
       buf
     });
@@ -2827,8 +2823,8 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
         format!("STDERR:\n{stderr_str}")
       }
     );
-    if combined.chars().count() > 16_384 {
-      combined = combined.chars().take(16_384).collect::<String>() + "\n...[输出已截断]";
+    if combined.chars().count() > 96 * 1024 {
+      combined = combined.chars().take(96 * 1024).collect::<String>() + "\n...[输出已截断]";
     }
     Ok(DesktopToolOutput {
       text: combined,

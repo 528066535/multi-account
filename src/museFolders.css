@@ -19,6 +19,7 @@
 }
 .muse-folder-tool[data-phase="connected"]::after { background: var(--online); }
 .muse-folder-tool[data-phase="connecting"]::after { background: var(--text-muted); }
+.muse-folder-tool[data-phase="local"]::after { background: var(--text-muted); }
 
 .muse-files-menu[hidden] { display: none; }
 .muse-files-menu {
@@ -59,7 +60,7 @@
 .muse-files-menu button:disabled { cursor: default; opacity: .55; }
 .composer-tools .muse-files-menu svg { width: 16px; height: 16px; color: var(--text-sub); flex: none; }
 .muse-menu-divider { height: 1px; background: var(--border); margin: 4px 5px; }
-.muse-menu-caption, .muse-menu-status {
+.muse-menu-caption, .muse-menu-status, .muse-menu-hint {
   display: block;
   color: var(--text-sub);
   padding: 6px 10px;
@@ -68,9 +69,13 @@
 }
 .muse-menu-caption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muse-menu-status strong { display: block; color: var(--text-main); font-weight: 550; }
+.muse-reconnect-label { display: block; margin-top: 3px; color: var(--text-muted); }
 .muse-folder-settings { display: grid; gap: 8px; margin: 10px 0; font-size: 13px; min-width: 0; }
 .muse-folder-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .muse-folder-row :is(span, strong) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .muse-folder-row strong { max-width: 35%; }
 .muse-folder-row span { color: var(--text-sub); flex: 1; }
 .muse-folder-row button { flex: none; }
+
+.muse-menu-hint { padding-top: 0; color: var(--text-muted); }
+.muse-folder-row span small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }

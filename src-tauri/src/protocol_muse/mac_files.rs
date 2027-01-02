@@ -1,18 +1,21 @@
-//! Account-scoped, opt-in macOS file sessions. No filesystem grants are persisted or synced.
+//! Mac node for Muse. Computer control turns the node on; files and shell run locally.
+mod reconnect;
 mod scope;
+pub(crate) use scope::local;
 mod wire;
 mod workspaces;
 use crate::session_manager::SessionManager;
-use crate::storage::AccountKey;
+use crate::storage::{AccountKey, AccountRecord};
+use reconnect::Grant;
 use scope::Folder;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_dialog::DialogExt;
 use tokio::sync::oneshot;
 
 #[derive(Clone, Serialize)]
@@ -24,19 +27,19 @@ struct Status {
   phase: &'static str,
   detail: String,
   requests: u32,
+  remembered: bool,
 }
 
 struct Session {
   app: AppHandle,
   key: AccountKey,
+  dir: PathBuf,
+  node: uuid::Uuid,
+  seen: Mutex<VecDeque<String>>,
   account: String,
   identity: Option<String>,
   folder: Arc<Folder>,
   wide: bool,
-  // Set at connection time only, after disclosing the selected scope.
-  automatic_reads: bool,
-  // Approved external directories live only for this account's current connection.
-  approved: Mutex<HashMap<PathBuf, Arc<Folder>>>,
 }
 
 struct Live {
@@ -60,41 +63,48 @@ fn notify(app: &AppHandle) {
 pub(crate) fn active(uuid: &str) -> bool {
   sessions().contains_key(uuid)
 }
-pub(crate) fn stop(uuid: &str) {
-  let removed = sessions().remove(uuid);
+// Serialize revocation with startup insertion so an in-flight restore cannot
+// recreate a session after the user has disconnected it.
+pub(crate) fn disconnect(dir: &Path, uuid: &str) -> Result<(), String> {
+  let (removed, result) = {
+    let mut list = sessions();
+    (list.remove(uuid), reconnect::update(dir, uuid, None))
+  };
   if let Some(old) = removed {
-    notify(&old.session.app)
+    notify(&old.session.app);
   }
+  result
 }
+
 pub(crate) fn stop_all() {
-  let old = std::mem::take(&mut *sessions());
+  let mut list = sessions();
+  let old = std::mem::take(&mut *list);
   if let Some(entry) = old.values().next() {
+    drop(list);
     notify(&entry.session.app);
   }
 }
 
-async fn confirm(app: &AppHandle, title: &str, message: String, yes: &str) -> bool {
-  let Some(win) = app.get_window("main") else {
-    return false;
-  };
-  let (tx, rx) = oneshot::channel();
-  app
-    .dialog()
-    .message(message)
-    .title(title)
-    .parent(&win)
-    .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "取消".into()))
-    .show(move |accepted| {
-      let _ = tx.send(accepted);
-    });
-  rx.await.unwrap_or(false)
-}
-
-fn allow_session_reads(approved: bool, config: &crate::storage::ComputerUseSettings) -> bool {
-  approved && config.enabled && config.approval_mode == crate::storage::ComputerUseApprovalMode::AutoAll
+fn drop_live(uuid: &str) {
+  let removed = sessions().remove(uuid);
+  if let Some(old) = removed {
+    notify(&old.session.app);
+  }
 }
 
 impl Session {
+  fn remember_request(&self, request: &str) -> bool {
+    let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.iter().any(|v| v == request) {
+      return false;
+    }
+    if seen.len() >= 256 {
+      seen.pop_front();
+    }
+    seen.push_back(request.to_owned());
+    true
+  }
+
   fn current(&self) -> bool {
     sessions()
       .get(&self.key.uuid)
@@ -124,6 +134,7 @@ impl Session {
       .is_some_and(|v| std::ptr::eq(Arc::as_ptr(&v.session), self))
     {
       list.remove(&self.key.uuid);
+      let _ = reconnect::update(&self.dir, &self.key.uuid, None);
       drop(list);
       notify(&self.app);
     }
@@ -135,111 +146,249 @@ impl Session {
         .await
         .is_ok_and(|acc| acc.account_email == self.identity && acc.alias == self.account)
   }
-  async fn execute(
-    self: &Arc<Self>,
-    mgr: &SessionManager,
-    op: &str,
-    args: &Value,
-  ) -> Result<Value, String> {
+  async fn execute(self: &Arc<Self>, mgr: &SessionManager, op: &str, args: &Value) -> Result<Value, String> {
+    if crate::desktop_tools::is_emergency_stopped() {
+      return Err("电脑控制已急停".into());
+    }
+    if !mgr.get_computer_use_settings().await.enabled {
+      return Err("电脑控制未启用".into());
+    }
     if !self.valid(mgr).await {
-      return Err("授权已结束".into());
+      return Err("本机文件节点已停止".into());
+    }
+    if matches!(op, "system.run" | "system.run_shell") {
+      return self.run_shell(mgr, args).await;
     }
     let raw = match args.get("path") {
       Some(Value::String(s)) => s.as_str(),
-      None if op != "files.read" => ".",
+      None if matches!(op, "files.list" | "files.search") => ".",
       _ => return Err("请提供文件路径".into()),
     };
-    let read = op == "files.read";
-    let target = self.folder.resolve(raw, self.wide, read)?;
-    let path = target.relative;
-    let cached = target.outside.as_ref().and_then(|dir| {
-      self
-        .approved
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(dir)
-        .cloned()
-    });
-    if read && path.as_os_str().is_empty() {
-      return Err("需要指明文件名".into());
-    }
-    let automatic = allow_session_reads(self.automatic_reads, &mgr.get_computer_use_settings().await);
-    if read && !automatic {
-      self.change("approval", "等待你确认读取文本", false);
-      let location = if target.outside.is_some() {
-        "工作区外"
-      } else {
-        "工作区内"
-      };
-      let full = target.outside.as_ref().unwrap_or(&self.folder.path).join(&path);
-      let message=format!("账号「{}」请求读取{}的文件\n\n{}\n\n允许后，最多 32 KB 文本将发送至 Muse 云端。请勿分享密钥或私人配置。", self.account, location, full.display());
-      if !confirm(&self.app, "是否允许这一次读取？", message, "允许这一次").await {
-        return Err("未获得本机用户批准".into());
-      }
-    } else if let Some(dir) = target.outside.as_ref().filter(|_| !automatic && cached.is_none()) {
-      self.change("approval", "等待你确认访问其他目录", false);
-      let message=format!("允许「{}」在本次连接期间浏览和搜索下列目录及其子目录的文件名？\n\n{}\n\n名称、相对路径和大小会发给 Muse。读取正文仍需逐次确认。",self.account,dir.display());
-      if !confirm(&self.app, "访问工作区以外的目录", message, "允许浏览").await {
-        return Err("用户未批准访问工作区外的目录".into());
-      }
-    }
-    if !self.valid(mgr).await {
-      return Err("授权已结束".into());
-    }
-    if automatic && !allow_session_reads(self.automatic_reads, &mgr.get_computer_use_settings().await) {
-      return Err("审批策略已更改，请重新请求".into());
-    }
+    let resolved = local::resolve_path(&self.dir, &self.key.uuid, raw)?;
     let session = self.clone();
     let requested = raw.to_owned();
     let args = args.clone();
     let op = op.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-      if !session.current() {
-        return Err("授权已结束".into());
+      if !session.current() || crate::desktop_tools::is_emergency_stopped() {
+        return Err("本机文件节点已停止".into());
       }
-      let folder = match (&target.outside, cached) {
-        (None, _) => session.folder.clone(),
-        (Some(_), Some(f)) => f,
-        (Some(base), None) => {
-          let dir = Arc::new(Folder::open(base)?);
-          // Approval for reading one file never grants browsing its parent.
-          if !read {
-            let mut approved = session.approved.lock().unwrap_or_else(|e| e.into_inner());
-            if approved.len() >= 32 {
-              approved.clear();
-            }
-            approved.insert(base.clone(), dir.clone());
-          }
-          dir
+      match op.as_str() {
+        "files.list" | "files.search" => {
+          let folder = Folder::open(&resolved)?;
+          let mut result = folder.list(Path::new(""), &args, op == "files.search")?;
+          result["path"] = json!(requested);
+          Ok(result)
         }
-      };
-      let mut result = match op.as_str() {
-        "files.list" | "files.search" => folder.list(&path, &args, op == "files.search"),
-        "files.read" => folder.read(&path, &args),
-        _ => Err("只支持列目录、按文件名搜索和读取文本".into()),
-      }?;
-      if target.outside.is_some() {
-        // Keep external results usable without exposing the expanded home path.
-        result["path"] = json!(requested);
-        for field in ["entries", "matches"] {
-          if let Some(rows) = result.get_mut(field).and_then(Value::as_array_mut) {
-            for row in rows {
-              if let Some(rel) = row["path"].as_str() {
-                row["path"] = json!(Path::new(&requested).join(rel));
+        "files.read" => {
+          let file_name = resolved
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("需要指明文件名")?;
+          let parent = resolved.parent().ok_or("需要指明文件名")?;
+          let mut result = Folder::open(parent)?.read(Path::new(file_name), &args)?;
+          result["path"] = json!(requested);
+          Ok(result)
+        }
+        "files.edit" | "files.write" => {
+          let mut local_args = args.clone();
+          local_args["path"] = json!(resolved);
+          local_args["action"] = json!(if op == "files.edit" { "edit" } else { "write" });
+          if op == "files.write" && local_args.get("content").and_then(Value::as_str).is_none() {
+            if let Some(text) = local_args.get("text").and_then(Value::as_str) {
+              local_args["content"] = json!(text);
+            }
+          }
+          if op == "files.edit" {
+            if local_args.get("old_text").and_then(Value::as_str).is_none() {
+              if let Some(text) = local_args.get("old").and_then(Value::as_str) {
+                local_args["old_text"] = json!(text);
+              }
+            }
+            if local_args.get("new_text").and_then(Value::as_str).is_none() {
+              if let Some(text) = local_args.get("new").and_then(Value::as_str) {
+                local_args["new_text"] = json!(text);
               }
             }
           }
+          let content = if op == "files.edit" {
+            local_args["new_text"].as_str().unwrap_or("")
+          } else {
+            local_args["content"].as_str().ok_or("files.write 需要 content 文本")?
+          };
+          if content.len() > 8 * 1024 * 1024 {
+            return Err("单次写入不能超过 8 MB".into());
+          }
+          let message = local::execute(&local_args)?;
+          Ok(json!({"ok":true,"path":requested,"message":message}))
         }
+        _ => Err("此节点只支持列目录、搜索、读取、编辑、写入文本和执行命令".into()),
       }
-      Ok(result)
     })
     .await
-    .map_err(|_| "本机文件读取失败".to_string())?
+    .map_err(|_| "本机文件操作失败".to_string())?
+  }
+
+  async fn run_shell(self: &Arc<Self>, mgr: &SessionManager, args: &Value) -> Result<Value, String> {
+    let command = shell_command(args)?;
+    if command.len() > 32 * 1024 {
+      return Err("命令过长".into());
+    }
+    if catastrophic_shell(&command) {
+      return Err("已阻止高风险命令".into());
+    }
+    let cwd_raw = args
+      .get("cwd")
+      .or_else(|| args.get("workdir"))
+      .and_then(Value::as_str)
+      .unwrap_or(".");
+    let cwd = shell_workdir(&self.dir, &self.key.uuid, cwd_raw)?;
+    let timeout_secs = args
+      .get("timeout_secs")
+      .and_then(Value::as_u64)
+      .or_else(|| args.get("timeout_ms").and_then(Value::as_u64).map(|ms| ms.div_ceil(1000)))
+      .unwrap_or(120)
+      .clamp(1, 600);
+    let settings = mgr.get_computer_use_settings().await;
+    let output = crate::desktop_tools::execute_desktop_tool_with_caller(
+      "desktop_shell",
+      &json!({
+        "command": command,
+        "workdir": cwd.to_string_lossy(),
+        "timeout_secs": timeout_secs
+      }),
+      &settings,
+      Some("Muse"),
+    )
+    .await?;
+    if !self.current() || crate::desktop_tools::is_emergency_stopped() {
+      return Err("本机文件节点已停止".into());
+    }
+    Ok(shell_payload(&output.text))
   }
 }
 
-async fn choose(app: &AppHandle, mgr: &SessionManager, key: &AccountKey) -> Result<(), String> {
-  let account = mgr.muse_file_account(key).await?;
+fn shell_command(args: &Value) -> Result<String, String> {
+  if let Some(command) = args
+    .get("command")
+    .or_else(|| args.get("cmd"))
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
+    return Ok(command.to_owned());
+  }
+  let program = args
+    .get("program")
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .ok_or("请提供要执行的命令")?;
+  let mut parts = vec![shell_quote(program)];
+  if let Some(items) = args.get("args").and_then(Value::as_array) {
+    for item in items {
+      let Some(arg) = item.as_str() else {
+        return Err("命令参数必须是文本".into());
+      };
+      parts.push(shell_quote(arg));
+    }
+  }
+  Ok(parts.join(" "))
+}
+
+fn shell_quote(value: &str) -> String {
+  format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+pub(crate) fn shell_workdir_for_account(dir: &Path, uuid: &str, raw: &str) -> Result<PathBuf, String> {
+  shell_workdir(dir, uuid, raw)
+}
+
+fn shell_workdir(dir: &Path, uuid: &str, raw: &str) -> Result<PathBuf, String> {
+  let raw = raw.trim();
+  if raw.is_empty() || raw.contains('\0') {
+    return Err("工作目录不能为空".into());
+  }
+  let home = || {
+    std::env::var_os("HOME")
+      .map(PathBuf::from)
+      .ok_or_else(|| "无法确定个人主目录".to_string())
+  };
+  let path = if Path::new(raw).is_absolute() {
+    PathBuf::from(raw)
+  } else if raw == "~" {
+    home()?
+  } else if let Some(tail) = raw.strip_prefix("~/") {
+    home()?.join(tail)
+  } else {
+    let base = match workspaces::load(dir)?.remove(uuid) {
+      Some(path) => path,
+      None => home()?,
+    };
+    base.join(raw)
+  };
+  if !path.is_dir() {
+    return Err("工作目录不存在".into());
+  }
+  Ok(path)
+}
+
+fn catastrophic_shell(command: &str) -> bool {
+  let normalized = command
+    .to_ascii_lowercase()
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ");
+  normalized.contains("rm -rf /")
+    || normalized.contains("rm -fr /")
+    || normalized.contains("mkfs.")
+    || normalized.contains("diskutil erasedisk")
+    || normalized.contains("format-volume")
+    || normalized.contains("shutdown ")
+    || normalized == "shutdown"
+    || normalized == "reboot"
+    || normalized.starts_with("reboot ")
+    || normalized.contains(":(){ :|:& };:")
+}
+
+fn shell_payload(text: &str) -> Value {
+  let mut exit_code = -1;
+  let mut stdout = String::new();
+  let mut stderr = String::new();
+  let mut section = "";
+  for (i, line) in text.lines().enumerate() {
+    if i == 0 {
+      if let Some(code) = line.strip_prefix("exit_code=") {
+        exit_code = code.parse().unwrap_or(-1);
+        continue;
+      }
+    }
+    if line == "STDOUT:" {
+      section = "stdout";
+      continue;
+    }
+    if line == "STDERR:" {
+      section = "stderr";
+      continue;
+    }
+    let target = if section == "stderr" { &mut stderr } else { &mut stdout };
+    if !target.is_empty() {
+      target.push('\n');
+    }
+    target.push_str(line);
+  }
+  json!({
+    "ok": exit_code == 0,
+    "exit_code": exit_code,
+    "stdout": stdout,
+    "stderr": stderr,
+    "timed_out": false,
+    "output": text
+  })
+}
+
+async fn choose(app: &AppHandle, mgr: &Arc<SessionManager>, key: &AccountKey) -> Result<(), String> {
+  let account = mgr.muse_workspace_account(key).await?;
   let alias = account.alias;
   let window = app.get_window("main").ok_or("找不到叠号窗口")?;
   let dir = mgr.app_data_dir().await;
@@ -249,7 +398,7 @@ async fn choose(app: &AppHandle, mgr: &SessionManager, key: &AccountKey) -> Resu
   }
   let (tx, rx) = oneshot::channel();
   picker
-    .set_title(format!("选择 Muse「{alias}」的默认工作区"))
+    .set_title(format!("选择 Muse「{alias}」优先读写的文件夹"))
     .pick_folder(move |p| {
       let _ = tx.send(p);
     });
@@ -258,82 +407,117 @@ async fn choose(app: &AppHandle, mgr: &SessionManager, key: &AccountKey) -> Resu
   };
   let path = selected.into_path().map_err(|_| "仅支持本机文件夹")?;
   let folder = Folder::open(&path)?;
-  let current = mgr.muse_file_account(key).await?;
+  let current = mgr.muse_workspace_account(key).await?;
   if current.account_email != account.account_email || current.alias != alias {
     return Err("账号已变化，请重新选择".into());
   }
+  if workspaces::load(&dir)?.get(&key.uuid) == Some(&folder.path) {
+    return ensure_account(app, mgr, key).await;
+  }
+  drop_live(&key.uuid);
   workspaces::update(&dir, &key.uuid, Some(&folder.path))?;
-  stop(&key.uuid);
+  notify(app);
+  ensure_account(app, mgr, key).await
+}
+
+fn workspace_path(app: &AppHandle, dir: &Path, uuid: &str) -> Result<PathBuf, String> {
+  match workspaces::load(dir)?.remove(uuid) {
+    Some(path) => Ok(path),
+    None => app.path().home_dir().map_err(|_| "无法确定个人主目录".into()),
+  }
+}
+
+fn paused(dir: &Path, uuid: &str) -> bool {
+  reconnect::load(dir)
+    .ok()
+    .and_then(|grants| grants.get(uuid).map(|grant| grant.paused))
+    .unwrap_or(false)
+}
+
+async fn set_paused(dir: &Path, uuid: &str, paused: bool) -> Result<(), String> {
+  let mut grants = reconnect::load(dir)?;
+  if let Some(grant) = grants.get_mut(uuid) {
+    grant.paused = paused;
+    reconnect::update(dir, uuid, Some(grant))?;
+  }
+  Ok(())
+}
+
+async fn pause_account(
+  app: &AppHandle,
+  mgr: &Arc<SessionManager>,
+  uuid: &str,
+) -> Result<(), String> {
+  let dir = mgr.app_data_dir().await;
+  let key = AccountKey {
+    provider_id: crate::providers::ProviderId::muse(),
+    uuid: uuid.into(),
+  };
+  if reconnect::load(&dir)?.contains_key(uuid) {
+    set_paused(&dir, uuid, true).await?;
+  } else if mgr.get_computer_use_settings().await.enabled {
+    if let Ok(account) = mgr.muse_file_account(&key).await {
+      let path = workspace_path(app, &dir, uuid)?;
+      if let Ok(folder) = Folder::open(&path) {
+        let mut grant = Grant::new(&account, &folder, true, true)?;
+        grant.paused = true;
+        reconnect::update(&dir, uuid, Some(&grant))?;
+      }
+    }
+  }
+  drop_live(uuid);
   notify(app);
   Ok(())
 }
 
-async fn connect(
+fn start(
   app: &AppHandle,
   mgr: Arc<SessionManager>,
-  key: AccountKey,
-  wide: bool,
+  dir: PathBuf,
+  account: AccountRecord,
+  folder: Folder,
+  grant: Grant,
 ) -> Result<(), String> {
-  let account = mgr.muse_file_account(&key).await?;
-  let alias = account.alias;
-  let dir = mgr.app_data_dir().await;
-  let saved = workspaces::load(&dir)?.remove(&key.uuid);
-  let path = match &saved {
-    Some(path) => path.clone(),
-    None if wide => app.path().home_dir().map_err(|_| "无法确定个人主目录")?,
-    None => return Err("请先设置工作区".into()),
+  let key = AccountKey {
+    provider_id: crate::providers::ProviderId::muse(),
+    uuid: account.uuid,
   };
-  let folder = Folder::open(&path).map_err(|e| format!("{e}，也可以重新选择工作区"))?;
-  let automatic_reads = allow_session_reads(true, &mgr.get_computer_use_settings().await);
-  let scope = if wide {
-    "所有可访问的文件夹（只读），包括工作区以外的目录"
-  } else {
-    "仅所选工作区及其子目录（只读）"
-  };
-  let (policy, button) = if automatic_reads {
-    ("已选「全部自动执行」。本次连接内，该账号的所有会话都可在以上范围内自动列目录、搜索和读取文本，不会逐次询问。", "允许本次连接自动读取")
-  } else {
-    ("每次读取文本前都会询问。首次浏览工作区外的目录也需确认。", "连接 Muse")
-  };
-  let notice = format!("账号「{alias}」\n范围：{scope}\n默认目录：{}\n\n{policy}\n文件名和内容会按请求发往 Muse 云端。断开或退出后授权失效。", folder.path.display());
-  if !confirm(app, "连接 Mac 工作区", notice, button).await {
-    return Ok(());
-  }
-  let current = mgr.muse_file_account(&key).await?;
-  if current.alias != alias
-    || current.account_email != account.account_email
-    || workspaces::load(&dir)?.get(&key.uuid) != saved.as_ref()
-  {
-    return Err("账号已变化，请重新选择".into());
-  }
-  let proxy = mgr.muse_file_proxy(&current).await?;
   let session = Arc::new(Session {
     app: app.clone(),
     key: key.clone(),
-    account: alias,
-    identity: current.account_email,
+    dir: dir.clone(),
+    node: grant.node,
+    seen: Mutex::new(VecDeque::new()),
+    account: account.alias,
+    identity: account.account_email,
     folder: Arc::new(folder),
-    wide,
-    automatic_reads,
-    approved: Mutex::new(HashMap::new()),
+    wide: true,
   });
   let (tx, rx) = oneshot::channel();
   let status = Status {
     uuid: key.uuid.clone(),
     folder: session.folder.name.clone(),
-    wide,
+    wide: true,
+    remembered: true,
     phase: "connecting",
     detail: "正在连接 Muse".into(),
     requests: 0,
   };
-  sessions().insert(
-    key.uuid.clone(),
-    Live {
-      session: session.clone(),
-      status,
-      _stop: tx,
-    },
-  );
+  {
+    let mut live = sessions();
+    if live.contains_key(&key.uuid) || crate::desktop_tools::is_emergency_stopped() {
+      return Ok(());
+    }
+    reconnect::update(&dir, &key.uuid, Some(&grant))?;
+    live.insert(
+      key.uuid.clone(),
+      Live {
+        session: session.clone(),
+        status,
+        _stop: tx,
+      },
+    );
+  }
   notify(app);
   tauri::async_runtime::spawn(async move {
     let watch = async {
@@ -346,31 +530,108 @@ async fn connect(
       }
     };
     let connect = async {
-      let result = async {
-        let cookie = mgr
-          .read_protocol_cookie_header_for_key(&session.app, &key)
-          .await
-          .map_err(|_| "读取登录状态失败")?;
-        if cookie.is_empty() {
-          return Err("登录状态不可用，请先刷新 Muse".to_string());
+      let mut failures = 0;
+      loop {
+        if !session.valid(&mgr).await {
+          session.revoke();
+          return;
         }
-        wire::run(&session, &mgr, proxy.as_ref(), cookie).await
+        let started = std::time::Instant::now();
+        let result: Result<(), wire::ConnectionError> = async {
+          let account = mgr.muse_file_account(&key).await?;
+          let proxy = mgr.muse_file_proxy(&account).await?;
+          let cookie = mgr
+            .read_protocol_cookie_header_for_key(&session.app, &key)
+            .await
+            .map_err(|_| "读取登录状态失败")?;
+          if cookie.is_empty() {
+            return Err("登录状态暂不可用".into());
+          }
+          wire::run(&session, &mgr, proxy.as_ref(), cookie).await
+        }
+        .await;
+        if !session.current() {
+          return;
+        }
+        match result {
+          Err(wire::ConnectionError::Stop(reason)) => {
+            session.change("local", &reason, false);
+            std::future::pending::<()>().await;
+          }
+          Err(wire::ConnectionError::Retry(reason)) => {
+            if started.elapsed() >= Duration::from_secs(120) {
+              failures = 0;
+            }
+            let delay = retry_seconds(failures);
+            failures = failures.saturating_add(1);
+            session.change("retrying", &format!("{reason}，{delay} 秒后重试"), false);
+            tokio::time::sleep(Duration::from_secs(delay)).await;
+            session.change("connecting", "正在重新连接 Muse", false);
+          }
+          Ok(()) => return,
+        }
       }
-      .await;
-      if let Err(message) = result {
-        // A failed registration must never appear as a connected computer.
-        // Keep only the explicitly selected folder for a local draft preview.
-        session.change("local", &message, false);
-      }
-      std::future::pending::<()>().await;
     };
     tokio::select! {biased; _=rx=>{}, _=watch=>{}, _=connect=>{}}
   });
   Ok(())
 }
 
+fn retry_seconds(failures: usize) -> u64 {
+  const BACKOFF: [u64; 6] = [3, 8, 15, 30, 60, 120];
+  BACKOFF[failures.min(BACKOFF.len() - 1)]
+}
+
+pub(crate) async fn ensure_account(
+  app: &AppHandle,
+  mgr: &Arc<SessionManager>,
+  key: &AccountKey,
+) -> Result<(), String> {
+  if !key.provider_id.is_muse()
+    || crate::desktop_tools::is_emergency_stopped()
+    || !mgr.get_computer_use_settings().await.enabled
+  {
+    return Ok(());
+  }
+  let dir = mgr.app_data_dir().await;
+  if paused(&dir, &key.uuid) || active(&key.uuid) {
+    return Ok(());
+  }
+  let account = mgr.muse_file_account(key).await?;
+  let path = workspace_path(app, &dir, &key.uuid)?;
+  let folder = Folder::open(&path).map_err(|e| format!("{e}，也可以重新选择工作区"))?;
+  let grant = match reconnect::load(&dir)?.remove(&key.uuid) {
+    Some(existing) if existing.reopen(&account, &path).is_ok() => existing,
+    _ => Grant::new(&account, &folder, true, true)?,
+  };
+  start(app, mgr.clone(), dir, account, folder, grant)
+}
+
+pub(crate) async fn ensure_connections(app: &AppHandle, mgr: &Arc<SessionManager>) -> Result<(), String> {
+  if !mgr.get_computer_use_settings().await.enabled || crate::desktop_tools::is_emergency_stopped() {
+    stop_all();
+    return Ok(());
+  }
+  let mut skipped = 0;
+  for account in mgr.muse_local_accounts().await {
+    let key = AccountKey {
+      provider_id: account.provider_id.clone(),
+      uuid: account.uuid.clone(),
+    };
+    if ensure_account(app, mgr, &key).await.is_err() {
+      skipped += 1;
+    }
+  }
+  if skipped > 0 {
+    return Err(format!(
+      "{skipped} 个 Muse 账号的本机文件节点暂时无法启动，请检查登录状态和默认文件夹"
+    ));
+  }
+  Ok(())
+}
+
 pub(crate) fn forget_account(app_dir: &Path, uuid: &str) {
-  stop(uuid);
+  let _ = disconnect(app_dir, uuid);
   let _ = workspaces::update(app_dir, uuid, None);
 }
 
@@ -382,15 +643,39 @@ pub(crate) async fn command(
 ) -> Result<Value, String> {
   match action {
     "status" => {
+      let _ = ensure_connections(&app, &mgr).await;
       let saved = workspaces::load(&mgr.app_data_dir().await)?;
-      let live = sessions().values().map(|s| s.status.clone()).collect::<Vec<_>>();
+      let mut live = sessions()
+        .values()
+        .map(|s| s.status.clone())
+        .collect::<Vec<_>>();
+      if let Ok(grants) = reconnect::load(&mgr.app_data_dir().await) {
+        for (uuid, grant) in grants {
+          if grant.paused && !live.iter().any(|item| item.uuid == uuid) {
+            live.push(Status {
+              uuid,
+              folder: grant
+                .path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("本机")
+                .to_string(),
+              wide: true,
+              phase: "local",
+              detail: "已暂停".into(),
+              requests: 0,
+              remembered: true,
+            });
+          }
+        }
+      }
       Ok(json!({"workspaces":saved,"sessions":live}))
     }
     "stop" => {
-      stop(uuid);
+      pause_account(&app, &mgr, uuid).await?;
       Ok(Value::Null)
     }
-    "choose" | "connect" | "connectAll" | "forget" => {
+    "choose" | "connect" | "connectAll" | "forget" | "resume" => {
       let key = AccountKey {
         provider_id: crate::providers::ProviderId::muse(),
         uuid: uuid.into(),
@@ -398,11 +683,17 @@ pub(crate) async fn command(
       match action {
         "choose" => choose(&app, &mgr, &key).await?,
         "forget" => {
-          workspaces::update(&mgr.app_data_dir().await, uuid, None)?;
-          stop(uuid);
+          let dir = mgr.app_data_dir().await;
+          drop_live(uuid);
+          workspaces::update(&dir, uuid, None)?;
           notify(&app);
+          ensure_account(&app, &mgr, &key).await?;
         }
-        _ => connect(&app, mgr, key, action == "connectAll").await?,
+        "resume" | "connect" | "connectAll" => {
+          set_paused(&mgr.app_data_dir().await, uuid, false).await?;
+          ensure_account(&app, &mgr, &key).await?;
+        }
+        _ => {}
       }
       Ok(Value::Null)
     }
@@ -412,7 +703,7 @@ pub(crate) async fn command(
         .execute(&mgr, "files.list", &json!({"path":".","limit":100}))
         .await?;
       if !session.current() {
-        return Err("授权已结束".into());
+        return Err("本机文件节点已停止".into());
       }
       Ok(list)
     }
@@ -423,23 +714,26 @@ pub(crate) async fn command(
 #[cfg(test)]
 mod approval_tests {
   use super::*;
-  use crate::storage::{ComputerUseApprovalMode, ComputerUseSettings};
 
   #[test]
-  fn automatic_file_reads_require_connection_consent_and_live_auto_all() {
-    let mut config = ComputerUseSettings {
-      enabled: true,
-      approval_mode: ComputerUseApprovalMode::AutoAll,
-      ..Default::default()
-    };
-    assert!(allow_session_reads(true, &config));
-    assert!(!allow_session_reads(false, &config));
-    config.enabled = false;
-    assert!(!allow_session_reads(true, &config));
-    config.enabled = true;
-    config.approval_mode = ComputerUseApprovalMode::AlwaysAsk;
-    assert!(!allow_session_reads(true, &config));
-    config.approval_mode = ComputerUseApprovalMode::AutoGuiAskShell;
-    assert!(!allow_session_reads(true, &config));
+  fn reconnect_delay_grows_and_stays_bounded() {
+    assert_eq!(retry_seconds(0), 3);
+    assert!(retry_seconds(2) > retry_seconds(1));
+    assert_eq!(retry_seconds(usize::MAX), 120);
+  }
+
+  #[test]
+  fn shell_payload_reads_exit_code_and_streams() {
+    let payload = shell_payload("exit_code=0\nSTDOUT:\nhello\nSTDERR:\nwarn");
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["exit_code"], 0);
+    assert_eq!(payload["stdout"], "hello");
+    assert_eq!(payload["stderr"], "warn");
+    assert!(catastrophic_shell("rm -rf /"));
+    assert!(!catastrophic_shell("ls -la"));
+    assert_eq!(
+      shell_command(&json!({"program":"echo","args":["hi there"]})).unwrap(),
+      "'echo' 'hi there'"
+    );
   }
 }

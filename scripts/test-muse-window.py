@@ -109,6 +109,33 @@ def run(browser):
     reply(False)
     request(9)
     assert not page.evaluate("requests.at(-1).task")
+    reply(False)
+
+    def file_request(action):
+        page.evaluate("""action => {
+          const pre=document.createElement('pre');
+          pre.dataset.messageId='demo-'+action;
+          pre.textContent=JSON.stringify({tool:'desktop_file',args:{action,path:'demo.txt',content:'test'}});
+          document.querySelector('main').appendChild(pre);
+        }""", action)
+
+    file_request('create')
+    page.wait_for_function("requests.length===10")
+    assert page.evaluate("requests.at(-1).task")
+    reply(False)
+    file_request('edit')
+    page.wait_for_function("requests.length===11")
+    assert page.evaluate("requests.at(-1).task")
+    reply(False)
+    page.evaluate("""() => {
+      const pre=document.createElement('pre');
+      pre.dataset.messageId='demo-shell';
+      pre.textContent=JSON.stringify({tool:'desktop_shell',args:{command:'pwd'}});
+      document.querySelector('main').appendChild(pre);
+    }""")
+    page.wait_for_function("requests.length===12")
+    assert page.evaluate("requests.at(-1).task")
+    reply(False)
     page.evaluate("window.__diehaoUpdateHosts([], '')")
     expect(badge).to_have_count(0)
     print("OK: Muse web gestures, scoped automatic follow-ups, route changes, drafts and refusal", flush=True)

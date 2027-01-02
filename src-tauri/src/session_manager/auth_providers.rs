@@ -1756,11 +1756,11 @@ impl SessionManager {
           key.provider_id.as_str(),
           &key.uuid,
           "refresh_status",
-          "proxy_error",
+          refresh_status_error_outcome(&err),
           &err,
         );
         let mut locked = self.inner.lock().await;
-        locked.account_page_errors.insert(key, format!("proxy:{err}"));
+        locked.account_page_errors.insert(key, account_status_error_message(&err));
         locked.notice = Some(err);
         let snap = Self::snapshot_from_locked(&locked);
         drop(locked);

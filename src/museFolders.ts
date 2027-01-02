@@ -8,7 +8,8 @@ interface FolderStatus {
   uuid: string;
   folder: string;
   wide: boolean;
-  phase: "connecting" | "connected" | "approval" | "local";
+  phase: "connecting" | "connected" | "approval" | "local" | "retrying";
+  remembered: boolean;
   detail: string;
   requests: number;
 }
@@ -51,11 +52,14 @@ function currentFolder(uuid: string) {
   return files.sessions.find((s) => s.uuid === uuid);
 }
 
+function paused(item: FolderStatus) {
+  return item.phase === "local" && item.detail === "已暂停";
+}
+
 function statusText(item: FolderStatus) {
-  const phase = item.phase === "local" ? t("仅本机") : item.phase === "connecting" ? t("连接中") :
-    item.phase === "approval" ? t("待确认") : t("只读已连接");
-  const scope = item.wide ? t("所有文件夹") : t("仅工作区");
-  return `${phase} · ${scope}`;
+  if (paused(item)) return t("已暂停");
+  return item.phase === "connected" ? t("本机文件已连接") : item.phase === "connecting" ? t("连接中") :
+    item.phase === "retrying" ? t("等待重连") : t("仅本机");
 }
 
 function item(uuid: string, action: string, glyph: keyof typeof icons, label: string) {
@@ -66,30 +70,34 @@ export function museFolderButton(uuid: string) {
   const path = files.workspaces[uuid];
   const session = currentFolder(uuid);
   const label = t("本机文件");
-  const state = session ? statusText(session) : "";
-  const title = [label, state, path].filter(Boolean).join(" · ");
+  const state = session ? statusText(session) : path ? t("默认文件夹已设置") : "";
+  const restore = session && !paused(session) ? t("电脑控制开启后自动连接") : "";
+  const title = [label, state, restore, path].filter(Boolean).join(" · ");
   const open = expanded === uuid;
   const workspace = path
-    ? `<span class="muse-menu-caption" title="${esc(path)}">${tHtml("工作区")} · ${esc(path.split("/").filter(Boolean).pop() || "/")}</span>`
+    ? `<span class="muse-menu-caption" title="${esc(path)}">${tHtml("默认文件夹")} · ${esc(path.split("/").filter(Boolean).pop() || "/")}</span>`
     : "";
-  const choices = session
-    ? `<div class="muse-menu-status"><strong>${esc(state)}</strong>
-         <span>${esc(session.detail)}${session.requests ? " · " + tHtml("已处理 {0} 次", session.requests) : ""}</span>
-       </div>
-       ${workspace}
-       ${item(uuid, "preview", "preview", t("插入目录清单"))}
-       ${item(uuid, "stop", "stop", t("断开连接"))}`
-    : `${item(uuid, "connectAll", "mac", t("连接所有文件夹"))}
-       ${path ? item(uuid, "connect", "folder", t("仅连接工作区")) : ""}
-       <div class="muse-menu-divider" role="separator"></div>
-       ${workspace}
-       ${item(uuid, "choose", "choose", path ? t("更换工作区…") : t("设置工作区…"))}
-       ${path ? item(uuid, "forget", "clear", t("清除工作区")) : ""}`;
+  const choices = `${workspace}
+    ${path ? `<span class="muse-menu-hint">${tHtml("在这里优先查找、新建、编辑文件并执行命令")}</span>` : ""}
+    ${item(uuid, "choose", "choose", path ? t("更换默认文件夹…") : t("设置默认文件夹…"))}
+    ${path ? item(uuid, "forget", "clear", t("清除默认位置")) : ""}
+    <div class="muse-menu-divider" role="separator"></div>
+    ${session
+      ? `<div class="muse-menu-status"><strong>${esc(state)}</strong>
+           <span>${esc(session.detail)}${session.requests ? " · " + tHtml("已处理 {0} 次", session.requests) : ""}</span>
+           <span class="muse-reconnect-label">${esc(restore || t("已暂停"))}</span>
+         </div>
+         ${paused(session) ? "" : item(uuid, "preview", "preview", t("插入目录清单"))}
+         ${paused(session)
+           ? item(uuid, "resume", "mac", t("恢复本机文件"))
+           : item(uuid, "stop", "stop", t("暂停本机文件"))}`
+      : `<span class="muse-menu-caption">${tHtml("开启电脑控制后自动连接")}</span>
+         ${item(uuid, "resume", "mac", t("恢复本机文件"))}`}`;
 
   return `<div class="muse-files">
     <button class="btn direct-attach-btn muse-folder-tool" data-muse-folder="toggle" data-account="${esc(uuid)}"
       ${session ? `data-phase="${session.phase}"` : ""} type="button" title="${esc(title)}"
-      aria-label="${esc([label, state].filter(Boolean).join(" · "))}" aria-haspopup="menu" aria-expanded="${open}">
+      aria-label="${esc([label, state, restore].filter(Boolean).join(" · "))}" aria-haspopup="menu" aria-expanded="${open}">
       ${icon("folder")}
     </button>
     <div class="muse-files-menu" role="menu" aria-label="${esc(label)}" ${open ? "" : "hidden"}>${choices}</div>
@@ -101,19 +109,24 @@ export function museFolderSettings(state: ManagerSnapshot) {
   const rows = state.accounts.filter(a => a.providerId === "muse").map(a => {
     const session = currentFolder(a.uuid);
     const path = files.workspaces[a.uuid];
-    if (!path && !session) return "";
-    const info = session ? [statusText(session), session.detail].join(" · ") : path;
+    if (!path && !session && a.authState !== "authenticated") return "";
+    const info = path || t("个人主目录");
+    const connection = session ? [statusText(session), session.detail].join(" · ") : t("开启电脑控制后自动连接");
     return `<div class="muse-folder-row">
       <strong>${esc(a.alias || "Muse")}</strong>
-      <span title="${esc(path || session?.folder || "")}">${esc(info || "")}</span>
-      <button type="button" class="mini-link-btn" data-muse-folder="${session ? "stop" : "forget"}" data-account="${esc(a.uuid)}">
-        ${session ? tHtml("断开连接") : tHtml("清除工作区")}
-      </button>
+      <span title="${esc([info, connection].filter(Boolean).join(" · "))}">${esc(info)}<small>${esc(connection)}</small></span>
+      <button type="button" class="mini-link-btn" data-muse-folder="choose" data-account="${esc(a.uuid)}">${path ? tHtml("更换") : tHtml("选择文件夹")}</button>
+      ${path ? `<button type="button" class="mini-link-btn" data-muse-folder="forget" data-account="${esc(a.uuid)}">${tHtml("清除默认位置")}</button>` : ""}
+      ${session && paused(session)
+        ? `<button type="button" class="mini-link-btn" data-muse-folder="resume" data-account="${esc(a.uuid)}">${tHtml("恢复本机文件")}</button>`
+        : session
+          ? `<button type="button" class="mini-link-btn" data-muse-folder="stop" data-account="${esc(a.uuid)}">${tHtml("暂停本机文件")}</button>`
+          : ""}
     </div>`;
   });
   return `<section class="muse-folder-settings">
     <strong>${tHtml("Muse 本机文件")}</strong>
-    <div class="modal-desc">${tHtml("在协议单聊中点文件夹图标即可连接所有文件夹。工作区可选，每个账号单独记住默认目录。")}</div>
+    <div class="modal-desc">${tHtml("开启电脑控制后，叠号会自动连接本机文件节点。Muse 可查找、读取、新建和编辑文本，也可在这台 Mac 上执行命令，无需再单独授权。默认文件夹是相对路径起点，明确指定路径时以指定路径为准。")}</div>
     ${rows.join("")}
   </section>`;
 }
@@ -191,7 +204,7 @@ export function bindMuseFolders(
         return;
       }
       if (action !== "choose" && action !== "forget") closeMenu();
-      if (["choose", "connect", "connectAll"].includes(action) && !state.settings.computerUse?.enabled) {
+      if (["choose", "resume"].includes(action) && !state.settings.computerUse?.enabled) {
         closeMenu();
         settings();
         return;

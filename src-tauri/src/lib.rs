@@ -1206,14 +1206,14 @@ async fn muse_folder(
   uuid: String,
 ) -> Result<serde_json::Value, String> {
   if webview.label() != "manager" {
-    return Err("仅账号管理页可管理文件夹授权".into());
+    return Err("仅账号管理页可管理本机文件".into());
   }
   #[cfg(target_os = "macos")]
   return protocol_muse::mac_files::command(app, mgr.inner().clone(), &action, &uuid).await;
   #[cfg(not(target_os = "macos"))]
   {
     let _ = (app, mgr, action, uuid);
-    Err("本地只读文件夹目前仅支持 macOS".into())
+    Err("本机文件目前仅支持 macOS".into())
   }
 }
 

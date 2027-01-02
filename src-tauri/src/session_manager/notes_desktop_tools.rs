@@ -939,12 +939,10 @@ impl SessionManager {
   }
 
   pub(super) fn direct_desktop_prompt(locked: &InnerState, key: &AccountKey) -> Option<String> {
-    if crate::desktop_tools::has_muse_folder(key) {
-      return None;
-    }
     #[cfg(target_os = "macos")]
     if key.provider_id.is_muse() && locked.store.settings.computer_use.enabled {
-      let mut prompt = muse_control::prompt();
+      let folder = crate::protocol_muse::mac_files::local::folder_hint(&locked.app_data_dir, &key.uuid);
+      let mut prompt = format!("{}\n{folder}", muse_control::prompt());
       let hosts = Self::collect_online_remote_control_hosts(locked);
       if !hosts.is_empty() {
         prompt.push_str("\n以下协议仅用于明确指定的其他设备：\n");
@@ -1250,7 +1248,7 @@ impl SessionManager {
     Some(fid)
   }
 
-  fn is_catastrophic_desktop_command(tool: &str, args: &serde_json::Value) -> bool {
+  pub(super) fn is_catastrophic_desktop_command(tool: &str, args: &serde_json::Value) -> bool {
     let tool_low = tool.trim().to_ascii_lowercase();
     if tool_low != "desktop_shell" && tool_low != "shell" && tool_low != "exec" && tool_low != "run_command" {
       return false;
@@ -1360,6 +1358,24 @@ impl SessionManager {
     }
 
     #[cfg(target_os = "macos")]
+    if member_pid.is_muse() && local_enabled && muse_control::has_local_file(&actions) {
+      let key = AccountKey { provider_id: member_pid.clone(), uuid: member_uuid.to_owned() };
+      let caller = if is_group { format!("{target_name} · 群聊") } else { target_name.to_owned() };
+      return Some(match self.muse_file_step(app, &key, &caller, chat_key, &actions, muse_control::WindowSource::Protocol).await {
+        Ok(text) => (text, Vec::new(), false),
+        Err(err) => (format!("本机文件操作已停止：{err}"), Vec::new(), true),
+      });
+    }
+    #[cfg(target_os = "macos")]
+    if member_pid.is_muse() && local_enabled && muse_control::has_local_shell(&actions) {
+      let key = AccountKey { provider_id: member_pid.clone(), uuid: member_uuid.to_owned() };
+      let caller = if is_group { format!("{target_name} · 群聊") } else { target_name.to_owned() };
+      return Some(match self.muse_shell_step(&key, &caller, chat_key, &actions).await {
+        Ok(text) => (text, Vec::new(), false),
+        Err(err) => (format!("本机命令已停止：{err}"), Vec::new(), true),
+      });
+    }
+    #[cfg(target_os = "macos")]
     if muse_control::has_window(&actions) {
       if !member_pid.is_muse() { return None; }
       let key = AccountKey { provider_id: member_pid.clone(), uuid: member_uuid.to_owned() };
@@ -1370,11 +1386,9 @@ impl SessionManager {
       });
     }
     #[cfg(target_os = "macos")]
-    if member_pid.is_muse() && (crate::desktop_tools::has_muse_folder(&AccountKey {
-      provider_id: member_pid.clone(), uuid: member_uuid.to_owned(),
-    }) || actions.iter().any(|a| muse_control::is_global_gui(&a.tool)
-      && Self::resolve_remote_host_target(a.target.as_deref(), &remote_hosts, !local_enabled).is_none())) {
-      return Some(("已阻止前台键鼠操作。请在断开只读文件连接后使用 desktop_window。".into(), Vec::new(), true));
+    if member_pid.is_muse() && actions.iter().any(|a| muse_control::is_global_gui(&a.tool)
+      && Self::resolve_remote_host_target(a.target.as_deref(), &remote_hosts, !local_enabled).is_none()) {
+      return Some(("已阻止前台键鼠操作。请使用 desktop_window。".into(), Vec::new(), true));
     }
 
     let max_steps = cu_settings.max_steps.min(100);
@@ -1793,10 +1807,8 @@ impl SessionManager {
     assistant_msg_id: &str,
     raw_reply: &str,
   ) {
-    // A text code block must not widen a read-only folder grant.
-    if crate::desktop_tools::has_muse_folder(key) {
-      return;
-    }
+    // File commands have their own computer-control policy. The separate
+    // cloud file node continues to accept only read-only operations.
     let target_name = {
       let locked = self.inner.lock().await;
       locked
@@ -2258,7 +2270,8 @@ impl SessionManager {
       };
 
       #[cfg(target_os = "macos")]
-      let muse_request = key.provider_id.is_muse() && muse_control::has_window(&actions);
+      let muse_request = key.provider_id.is_muse() && (muse_control::has_window(&actions)
+        || (cu_settings.enabled && (muse_control::has_local_file(&actions) || muse_control::has_local_shell(&actions))));
       #[cfg(not(target_os = "macos"))]
       let muse_request = false;
       if muse_request {
@@ -2278,11 +2291,17 @@ impl SessionManager {
           if !active { return; }
           let chat = format!("web:{webview_label}:{}", url.path());
           let source = muse_control::WindowSource::Web { user_started: window_task };
-          let result = self.muse_window_step(app, &key, &sender, &chat, &actions, source).await;
+          let result = if muse_control::has_local_file(&actions) {
+            self.muse_file_step(app, &key, &sender, &chat, &actions, source).await
+          } else if muse_control::has_local_shell(&actions) {
+            self.muse_shell_step(&key, &sender, &chat, &actions).await
+          } else {
+            self.muse_window_step(app, &key, &sender, &chat, &actions, source).await.map(|(text, _)| text)
+          };
           if page().as_ref() != Some(&url) { return; }
           match result {
-            Ok((text, _)) => (true, "本机".into(), text),
-            Err(err) => (false, "本机".into(), format!("后台窗口操作已停止：{err}")),
+            Ok(text) => (true, "本机".into(), text),
+            Err(err) => (false, "本机".into(), format!("本机操作已停止：{err}")),
           }
         }
         #[cfg(not(target_os = "macos"))]
@@ -2425,7 +2444,7 @@ impl SessionManager {
                   continue;
                 }
                 #[cfg(target_os = "macos")]
-                if key.provider_id.is_muse() && (muse_control::is_global_gui(&act.tool) || crate::desktop_tools::has_muse_folder(&key)) {
+                if key.provider_id.is_muse() && muse_control::is_global_gui(&act.tool) {
                   all_ok = false;
                   parts.push("已阻止全局键鼠操作，请使用后台窗口控制。".into());
                   break;

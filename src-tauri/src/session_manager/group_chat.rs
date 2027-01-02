@@ -1106,6 +1106,10 @@ impl SessionManager {
       }
       Self::snapshot_from_locked(&locked)
     };
+    #[cfg(target_os = "macos")]
+    if self.get_computer_use_settings().await.enabled {
+      let _ = crate::protocol_muse::mac_files::ensure_connections(app, self).await;
+    }
     self.emit_snapshot(app, &snap);
     self.push_local_host_presence(app).await;
     #[cfg(desktop)]

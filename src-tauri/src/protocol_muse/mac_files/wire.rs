@@ -1,31 +1,65 @@
-//! Read-only subset of the device API described in ldjx7/multi-agent-account-manager#127.
+//! Mac commands Muse can invoke on this device, including local writes and shell.
 //! Reuse the account's existing Muse client and transport, with a separate subscription.
 use super::super::{
   build_protocol_http_client, connect_muse_noise, MuseNoiseConn, MuseReadErr, MuseStreamEvent,
-  ProtocolOutcome, SERVICE_DAEMON, SERVICE_SENTINEL,
+  ProtocolOutcome, SERVICE_DAEMON,
 };
 use super::Session;
 use crate::session_manager::SessionManager;
+use futures_util::SinkExt;
+use tokio_tungstenite::tungstenite::Message;
 use serde_json::{json, Value};
 use std::{
-  collections::VecDeque,
   sync::Arc,
   time::{Duration, Instant},
 };
 
-const COMMANDS: [&str; 3] = ["files.list", "files.search", "files.read"];
+const FILE_COMMANDS: [&str; 5] = [
+  "files.list",
+  "files.search",
+  "files.read",
+  "files.edit",
+  "files.write",
+];
+const SHELL_COMMANDS: [&str; 2] = ["system.run", "system.run_shell"];
+const COMMANDS: [&str; 7] = [
+  "files.list",
+  "files.search",
+  "files.read",
+  "files.edit",
+  "files.write",
+  "system.run",
+  "system.run_shell",
+];
 
-fn capabilities(id: &str, wide: bool) -> Value {
-  let scope = if wide {
-    "Start in this account's preferred workspace (.). Resolve relative names there first. For other Mac folders, use ~/... or an absolute POSIX path. The user can approve or deny outside access."
+fn advertised(shell: bool) -> &'static [&'static str] {
+  if shell {
+    &COMMANDS
   } else {
-    "Use a relative path under this account's workspace. Start at . for the workspace root."
-  };
+    &FILE_COMMANDS
+  }
+}
+
+// This is a long-lived WebSocket subscription. A daemon HTTP endpoint can
+// return a non-2xx response even when the subscription is healthy.
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+const IDLE_LIMIT: Duration = Duration::from_secs(90);
+
+fn heartbeat_due(since_ping: Duration, since_input: Duration) -> Result<bool, &'static str> {
+  if since_input >= IDLE_LIMIT {
+    return Err("文件节点连接超时");
+  }
+  Ok(since_ping >= PING_INTERVAL)
+}
+
+fn capabilities(id: &str, _wide: bool, shell: bool) -> Value {
+  let scope = "Start in this account's preferred workspace (.). Resolve relative names there first. For other Mac folders, use ~/... or an absolute POSIX path.";
   let path = json!({"type":1,"description":scope});
   let limit = json!({"type":2,"description":"Maximum number of entries, up to 100."});
   let query = json!({"type":1,"description":"Case-insensitive name substring."});
   let recursive = json!({"type":4,"description":"Include subdirectories."});
-  let commands = json!({
+  let text = json!({"type":1,"description":"UTF-8 text."});
+  let mut commands = json!({
     "files.list":{"description":"List files on the Mac. Always start at . in the user's workspace unless another folder is requested.",
       "required":{"path":path},"optional":{"limit":limit,"query":query,"recursive":recursive,
         "offset":{"type":2,"description":"Zero-based entry offset."}},
@@ -33,28 +67,80 @@ fn capabilities(id: &str, wide: bool) -> Value {
     "files.search":{"description":"Search Mac filenames. Search the account's workspace (.) first for unspecified locations, then an explicit directory if needed.",
       "required":{"path":path},"optional":{"limit":limit,"query":query,"recursive":recursive},
       "permissions":[],"timeout_ms":60000,"supports_background_execution":false},
-    "files.read":{"description":"Read up to 32 KiB of UTF-8 text on the Mac after local confirmation. Prefer a workspace-relative filename.",
-      "required":{"path":path},"optional":{"max_bytes":{"type":2,"description":"Maximum bytes, up to 32768."}},
+    "files.read":{"description":"Read UTF-8 text on the Mac. If truncated is true, call again with offset set to next_offset until the whole file has been read. Prefer a workspace-relative filename.",
+      "required":{"path":path},"optional":{"max_bytes":{"type":2,"description":"Maximum bytes, up to 32768."},
+        "offset":{"type":2,"description":"Byte offset to continue a truncated read."}},
+      "permissions":[],"timeout_ms":60000,"supports_background_execution":false},
+    "files.edit":{"description":"Replace one exact unique occurrence of old_text with new_text in a UTF-8 file on the Mac. Read the file first. If old_text is missing or not unique, the file is left unchanged.",
+      "required":{"path":path,"old_text":text,"new_text":text},
+      "permissions":[],"timeout_ms":60000,"supports_background_execution":false},
+    "files.write":{"description":"Create or overwrite a UTF-8 file on the Mac with the full content. Relative paths start at the workspace (.). Do not write the file on the cloud VM.",
+      "required":{"path":path,"content":text},
       "permissions":[],"timeout_ms":60000,"supports_background_execution":false}
   });
-  json!({"client_id":id,"platform":"macos","display_name":"叠号 Mac · 只读文件夹",
+  if shell {
+    let obj = commands.as_object_mut().unwrap();
+    obj.insert("system.run".into(), json!({"description":"Run a program or shell command on this Mac as the signed-in user and return stdout, stderr and exit_code. cwd defaults to the account workspace. timeout_ms defaults to 120000 and may be up to 600000.",
+      "required":{},
+      "optional":{"command":{"type":1,"description":"Shell command line to run with the Mac login shell."},
+        "program":{"type":1,"description":"Program to run when command is omitted."},
+        "args":{"type":3,"description":"Arguments for program."},
+        "cwd":{"type":1,"description":"Working directory. Relative paths start at the workspace. Absolute paths and ~/ are allowed."},
+        "timeout_ms":{"type":2,"description":"Kill the command after this many milliseconds. Default 120000, max 600000."},
+        "timeout_secs":{"type":2,"description":"Kill the command after this many seconds. Default 120, max 600."}},
+      "permissions":[],"timeout_ms":600000,"supports_background_execution":false}));
+    obj.insert("system.run_shell".into(), json!({"description":"Same as system.run. Run a shell command on this Mac and return stdout, stderr and exit_code.",
+      "required":{"command":{"type":1,"description":"Shell command line to run with the Mac login shell."}},
+      "optional":{"cwd":{"type":1,"description":"Working directory. Relative paths start at the workspace."},
+        "timeout_ms":{"type":2,"description":"Kill the command after this many milliseconds. Default 120000, max 600000."}},
+      "permissions":[],"timeout_ms":600000,"supports_background_execution":false}));
+  }
+  json!({"client_id":id,"platform":"macos","display_name":"叠号 Mac",
     "version":env!("CARGO_PKG_VERSION"),"device_metadata":{"device_family":"Mac","model_id":"Mac","is_wakeup_supported":false},
-    "enabled_permissions":["files"],"capabilities":{"device_commands":commands,"data_sources":{},"hatch_app_commands":{}}})
+    "enabled_permissions": if shell { json!(["files","system"]) } else { json!(["files"]) },
+    "capabilities":{"device_commands":commands,"data_sources":{},"hatch_app_commands":{}}})
 }
 
-fn registered(status: u64, reply: &Value) -> Result<(), String> {
+fn rejected_ids(reply: &Value) -> Vec<&str> {
+  reply
+    .get("result")
+    .unwrap_or(reply)["rejected_ids"]
+    .as_array()
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .collect()
+}
+
+fn shell_only_rejection(reply: &Value) -> bool {
+  let rejected = rejected_ids(reply);
+  let accepted = reply
+    .get("result")
+    .unwrap_or(reply)["accepted_device_commands"]
+    .as_u64();
+  (!rejected.is_empty() && rejected.iter().all(|id| SHELL_COMMANDS.contains(id)))
+    || (rejected.is_empty() && accepted == Some(FILE_COMMANDS.len() as u64))
+}
+
+fn registered(status: u64, reply: &Value, expected: usize) -> Result<(), String> {
   if !(200..300).contains(&status) {
     return Err(format!("Muse 未接受 Mac 文件节点（HTTP {status}）"));
   }
   let result = reply.get("result").unwrap_or(reply);
-  if reply.get("error").is_some_and(|e| !e.is_null())
-    || result["ok"] == false
-    || result["accepted_device_commands"].as_u64() != Some(COMMANDS.len() as u64)
-    || result["rejected_ids"]
-      .as_array()
-      .is_some_and(|ids| !ids.is_empty())
-  {
-    return Err("Muse 未确认全部三项只读文件能力".into());
+  let rejected = rejected_ids(reply);
+  if reply.get("error").is_some_and(|e| !e.is_null()) || result["ok"] == false || !rejected.is_empty() {
+    return Err(if rejected.is_empty() {
+      "Muse 未确认本机文件能力".into()
+    } else {
+      format!("Muse 未接受这些文件命令：{}", rejected.join("、"))
+    });
+  }
+  if result["accepted_device_commands"].as_u64() != Some(expected as u64) {
+    return Err(format!(
+      "Muse 只确认了 {} 项文件能力，需要 {}",
+      result["accepted_device_commands"].as_u64().unwrap_or(0),
+      expected
+    ));
   }
   Ok(())
 }
@@ -120,83 +206,6 @@ fn parse(v: &Value, node: &str) -> Option<Request> {
   })
 }
 
-// Never approve on behalf of the user. If the service binds an approval, wait
-// for its decision in addition to the local read dialog.
-async fn approval_api(
-  conn: &mut MuseNoiseConn,
-  verb: &str,
-  path: &str,
-  data: &[u8],
-) -> Result<Value, String> {
-  for svc in [SERVICE_SENTINEL, SERVICE_DAEMON] {
-    let (status, v) = conn
-      .unary_json(svc, verb, path, data, Duration::from_secs(8))
-      .await
-      .map_err(|_| "无法查询设备审批")?;
-    if matches!(status, 404 | 405) {
-      continue;
-    }
-    if (200..300).contains(&status) {
-      return Ok(v);
-    }
-    break;
-  }
-  Err("设备审批不可用".into())
-}
-
-async fn check_approval(conn: &mut MuseNoiseConn, req: &Request) -> Result<(), String> {
-  let Some(binding) = &req.binding else {
-    return Ok(());
-  };
-  if binding == false
-    || ["bindingEnabled", "binding_enabled", "enabled"]
-      .iter()
-      .any(|k| binding[*k] == false)
-  {
-    return Ok(());
-  }
-  let reservation = binding
-    .get("reservation_id")
-    .or_else(|| binding.get("reservationId"))
-    .and_then(Value::as_str)
-    .filter(|s| s.len() == 36 && uuid::Uuid::parse_str(s).is_ok())
-    .ok_or("设备审批信息无效")?;
-  let bytes = json!({"invoke_id":req.id,"reservation_id":reservation}).to_string();
-  let v = approval_api(conn, "POST", "/nodes/device-approval", bytes.as_bytes()).await?;
-  let record = v.get("approval").unwrap_or(&v);
-  let id = record
-    .get("approval_id")
-    .or_else(|| record.get("id"))
-    .and_then(Value::as_str)
-    .filter(|s| {
-      !s.is_empty()
-        && s.len() < 200
-        && s
-          .bytes()
-          .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    })
-    .ok_or("审批编号无效")?;
-  for _ in 0..45 {
-    let val = approval_api(conn, "GET", &format!("/approvals/{id}"), &[]).await?;
-    let v = val.get("approval").unwrap_or(&val);
-    let status = v["status"].as_str().unwrap_or("").to_ascii_lowercase();
-    let decision = v["decision"].as_str().unwrap_or("").to_ascii_lowercase();
-    if matches!(
-      status.as_str(),
-      "denied" | "expired" | "rejected" | "cancelled" | "canceled" | "timed_out"
-    ) || decision.starts_with("deny")
-      || decision == "reject"
-    {
-      break;
-    }
-    if status == "approved" || matches!(decision.as_str(), "allow" | "allow_once" | "allow_always") {
-      return Ok(());
-    }
-    tokio::time::sleep(Duration::from_secs(1)).await;
-  }
-  Err("未获得设备审批".into())
-}
-
 async fn dispatch(
   conn: &mut MuseNoiseConn,
   session: &Arc<Session>,
@@ -205,15 +214,12 @@ async fn dispatch(
   req: Request,
 ) -> Result<(), String> {
   let result = if COMMANDS.contains(&req.command.as_str()) {
-    match check_approval(conn, &req).await {
-      Ok(()) => session.execute(mgr, &req.command, &req.params).await,
-      Err(err) => Err(err),
-    }
+    session.execute(mgr, &req.command, &req.params).await
   } else {
-    Err("此节点只支持目录、文件名搜索和文本读取".into())
+    Err("此节点只支持列目录、搜索、读取、编辑、写入文本和执行命令".into())
   };
   if !session.valid(mgr).await {
-    return Err("授权已结束".into());
+    return Err("本机文件节点已停止".into());
   }
   let mut reply = json!({"client_id":node,"invoke_id":req.id,"command":req.command,"ok":result.is_ok()});
   let detail = match result {
@@ -222,6 +228,9 @@ async fn dispatch(
       match req.command.as_str() {
         "files.list" => "已列目录",
         "files.search" => "已搜索文件名",
+        "files.edit" => "已编辑文本",
+        "files.write" => "已写入文本",
+        "system.run" | "system.run_shell" => "已执行命令",
         _ => "已读取文本",
       }
     }
@@ -247,23 +256,39 @@ async fn dispatch(
   Ok(())
 }
 
+pub(super) enum ConnectionError {
+  Retry(String),
+  Stop(String),
+}
+
+impl From<String> for ConnectionError {
+  fn from(message: String) -> Self {
+    Self::Retry(message)
+  }
+}
+impl From<&str> for ConnectionError {
+  fn from(message: &str) -> Self {
+    Self::Retry(message.to_string())
+  }
+}
+
 pub(super) async fn run(
   session: &Arc<Session>,
   mgr: &SessionManager,
   proxy: Option<&url::Url>,
   cookie: String,
-) -> Result<(), String> {
+) -> Result<(), ConnectionError> {
   let client = build_protocol_http_client(proxy, 15).map_err(|_| "网络配置不可用")?;
   let mut conn = match connect_muse_noise(&client, proxy, &cookie).await {
     ProtocolOutcome::Ok(c) => c,
-    ProtocolOutcome::NeedsAuth(_) => return Err("Muse 需要重新登录".into()),
+    ProtocolOutcome::NeedsAuth(_) => return Err(ConnectionError::Stop("Muse 需要重新登录".into())),
     _ => return Err("无法连接 Muse，请检查账号网络".into()),
   };
   drop(cookie);
   if !session.valid(mgr).await {
-    return Err("授权已结束".into());
+    return Err("本机文件节点已停止".into());
   }
-  let node = format!("mac-{}", uuid::Uuid::new_v4().simple());
+  let node = format!("mac-{}", session.node.simple());
   conn
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", b"{}")
     .await
@@ -272,17 +297,35 @@ pub(super) async fn run(
     .await_subscribe_ack(Duration::from_secs(5))
     .await
     .map_err(|_| "Muse 未接受事件订阅")?;
-  let (status, reply) = conn
-    .unary_json(
-      SERVICE_DAEMON,
-      "POST",
-      "/client/register-capabilities",
-      capabilities(&node, session.wide).to_string().as_bytes(),
-      Duration::from_secs(12),
-    )
-    .await
-    .map_err(|_| "注册请求未完成")?;
-  registered(status, &reply)?;
+  let mut shell = true;
+  loop {
+    let (status, reply) = conn
+      .unary_json(
+        SERVICE_DAEMON,
+        "POST",
+        "/client/register-capabilities",
+        capabilities(&node, session.wide, shell)
+          .to_string()
+          .as_bytes(),
+        Duration::from_secs(12),
+      )
+      .await
+      .map_err(|_| "注册请求未完成")?;
+    match registered(status, &reply, advertised(shell).len()) {
+      Ok(()) => break,
+      Err(message) if shell && (shell_only_rejection(&reply) || status == 400) => {
+        let _ = message;
+        shell = false;
+      }
+      Err(message) => {
+        return Err(if status == 429 || status >= 500 {
+          ConnectionError::Retry(message)
+        } else {
+          ConnectionError::Stop(message)
+        });
+      }
+    }
+  }
   let _ = conn
     .unary_json(
       SERVICE_DAEMON,
@@ -292,9 +335,9 @@ pub(super) async fn run(
       Duration::from_secs(5),
     )
     .await;
-  session.change("connected", "已注册只读文件节点", false);
+  session.change("connected", "已注册本机文件节点", false);
   let mut ping = Instant::now();
-  let mut seen = VecDeque::new();
+
   loop {
     if conn.ended_stream_ids.contains(&1) || conn.stream_errors.contains_key(&1) {
       return Err("Muse 订阅已结束".into());
@@ -308,31 +351,26 @@ pub(super) async fn run(
       };
       if event(&v) == "node.unpaired" && for_node(&v, &node) {
         session.revoke();
-        return Err("已解除配对".into());
+        return Err(ConnectionError::Stop("已解除配对".into()));
       }
       let Some(req) = parse(&v, &node) else { continue };
-      if seen.contains(&req.id) {
+      if !session.remember_request(&req.id) {
         continue;
       }
-      if seen.len() >= 256 {
-        seen.pop_front();
-      }
-      seen.push_back(req.id.clone());
-      tokio::time::timeout(
-        Duration::from_secs(60),
-        dispatch(&mut conn, session, mgr, &node, req),
-      )
-      .await
-      .map_err(|_| "文件请求等待超时")??;
-    }
-    if ping.elapsed() >= Duration::from_secs(30) {
-      let (status, _) = conn
-        .unary_json(SERVICE_DAEMON, "POST", "/api/ping", b"{}", Duration::from_secs(8))
+      let wait = if matches!(req.command.as_str(), "system.run" | "system.run_shell") {
+        Duration::from_secs(610)
+      } else {
+        Duration::from_secs(60)
+      };
+      tokio::time::timeout(wait, dispatch(&mut conn, session, mgr, &node, req))
         .await
+        .map_err(|_| "本机请求等待超时")??;
+    }
+    if heartbeat_due(ping.elapsed(), conn.last_ws_input.elapsed())? {
+      tokio::time::timeout(Duration::from_secs(8), conn.ws.send(Message::Ping(Default::default())))
+        .await
+        .map_err(|_| "文件节点心跳超时")?
         .map_err(|_| "节点连接已中断")?;
-      if !(200..300).contains(&status) {
-        return Err("节点心跳失败".into());
-      }
       ping = Instant::now();
     }
     match conn.read_next_event(Duration::from_secs(2)).await {
@@ -360,7 +398,7 @@ pub(super) async fn run(
         }
       }
       Ok(MuseStreamEvent::Reset { stream_id: 1, .. }) | Err(MuseReadErr::Fatal(_)) => {
-        return Err("节点已断开，请重新选择文件夹".into())
+        return Err("节点已断开".into())
       }
       _ => {}
     }
@@ -371,37 +409,64 @@ pub(super) async fn run(
 mod tests {
   use super::*;
   #[test]
-  fn workspace_and_wide_modes_advertise_distinct_paths() {
+  fn idle_subscription_pings_without_an_http_endpoint_and_retries_if_silent() {
+    let seconds = Duration::from_secs;
+    assert_eq!(heartbeat_due(seconds(29), seconds(29)), Ok(false));
+    assert_eq!(heartbeat_due(seconds(30), seconds(30)), Ok(true));
+    assert_eq!(heartbeat_due(seconds(31), seconds(1)), Ok(true));
+    assert_eq!(heartbeat_due(seconds(30), seconds(89)), Ok(true));
+    assert!(heartbeat_due(seconds(30), seconds(90)).is_err());
+    assert!(heartbeat_due(seconds(600), seconds(600)).is_err());
+  }
+  #[test]
+  fn workspace_paths_advertise_relative_and_absolute_access() {
     let path = "/capabilities/device_commands/files.read/required/path/description";
-    let wide = capabilities("mac-test", true);
-    let narrow = capabilities("mac-test", false);
-    assert!(wide.pointer(path).unwrap().as_str().unwrap().contains("~/"));
-    assert!(!narrow.pointer(path).unwrap().as_str().unwrap().contains("~/"));
+    let spec = capabilities("mac-test", true, true);
+    assert!(spec.pointer(path).unwrap().as_str().unwrap().contains("~/"));
     assert_eq!(
-      wide["capabilities"]["device_commands"].as_object().unwrap().len(),
-      3
+      spec["capabilities"]["device_commands"].as_object().unwrap().len(),
+      7
     );
   }
   #[test]
-  fn only_three_read_only_commands_and_no_windows_identity() {
-    let spec = capabilities("mac-test", false);
+  fn file_commands_include_edit_and_write() {
+    let spec = capabilities("mac-test", false, true);
     assert_eq!(spec["platform"], "macos");
-    assert_eq!(spec["enabled_permissions"], json!(["files"]));
+    assert_eq!(spec["display_name"], "叠号 Mac");
+    assert_eq!(spec["enabled_permissions"], json!(["files", "system"]));
     let commands = spec["capabilities"]["device_commands"].as_object().unwrap();
-    assert_eq!(commands.len(), 3);
+    assert_eq!(commands.len(), 7);
     assert!(COMMANDS.iter().all(|id| commands.contains_key(*id)));
+    assert!(commands.contains_key("system.run"));
     assert!(!spec.to_string().contains("windows"));
+    assert!(!spec.to_string().contains("只读"));
+    let files_only = capabilities("mac-test", false, false);
+    assert_eq!(
+      files_only["capabilities"]["device_commands"]
+        .as_object()
+        .unwrap()
+        .len(),
+      5
+    );
+    assert_eq!(files_only["enabled_permissions"], json!(["files"]));
   }
   #[test]
   fn require_positive_registration_and_reject_partial() {
-    assert!(registered(200, &json!({"accepted_device_commands":3,"rejected_ids":[]})).is_ok());
+    assert!(registered(200, &json!({"accepted_device_commands":7,"rejected_ids":[]}), 7).is_ok());
     assert!(registered(
       200,
-      &json!({"accepted_device_commands":2,"rejected_ids":["files.read"]})
+      &json!({"accepted_device_commands":3,"rejected_ids":["files.write"]}),
+      7
     )
     .is_err());
-    assert!(registered(200, &json!({})).is_err());
-    assert!(registered(403, &json!({"accepted_device_commands":3})).is_err());
+    assert!(registered(200, &json!({}), 7).is_err());
+    assert!(registered(403, &json!({"accepted_device_commands":7}), 7).is_err());
+    assert!(shell_only_rejection(
+      &json!({"accepted_device_commands":5,"rejected_ids":["system.run","system.run_shell"]})
+    ));
+    assert!(!shell_only_rejection(
+      &json!({"accepted_device_commands":3,"rejected_ids":["files.write"]})
+    ));
   }
   #[test]
   fn invocation_respects_target_and_keeps_approval() {
